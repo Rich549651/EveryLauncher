@@ -1,7 +1,7 @@
 # EveryLauncher
 Unified non-Steam game installer and launcher for the Steam Deck
 
-Early development: Epic Games sign-in, library, installing and uninstalling work. EA and Ubisoft show demo data, and games cannot be played or added to Steam yet.
+Early development: Epic Games sign-in, library, installing, playing and uninstalling work. EA and Ubisoft show demo data, and games cannot be added to Steam yet.
 
 ## Development
 ```bash

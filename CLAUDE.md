@@ -44,8 +44,9 @@ Place all storefronts behind a common adapter interface (`auth`, `getLibrary`, `
   - Build AppImage: `npm run dist` (always `dist/EveryLauncher.AppImage`)
 - Electron in WSL needs system libraries once: `sudo apt install libnss3 libasound2t64`
 - TypeScript stays on 6.0 until typescript-eslint supports 7.
-- **Status:** Milestone 2 in progress. Epic sign-in, library, install and uninstall are real; Epic launch, adding shortcuts and artwork are not built yet. EA and Ubisoft are demo data (`src/main/stores/mock/`). Setting `EVERYLAUNCHER_DEMO_STATE=ready` makes Epic a demo store too.
+- **Status:** Milestone 2 in progress. Epic sign-in, library, install, launch and uninstall are real; adding shortcuts and artwork are not built yet. EA and Ubisoft are demo data (`src/main/stores/mock/`). Setting `EVERYLAUNCHER_DEMO_STATE=ready` makes Epic a demo store too.
 - `legendary` is pinned with a checksum in `src/main/runtime/tools.ts`. It exits with 0 even when sign-in fails, so check its stored state instead. It also marks a game as installed when its downloader crashes, so `Legendary.install` requires the "All done" line. Cancel it with SIGINT to the process group, which keeps the download resumable.
+- Games run through `umu-run` (pinned in `tools.ts`), started by `src/main/runtime/proton.ts`, not by `legendary launch`, which exits at once. `legendary launch --json` output contains a one-time token: never log it. Prefixes in `prefixes/<store>/<id>` can hold saved games, so uninstalling keeps them.
 - Games go in `EveryLauncher/Epic/` under `~/Games` or a mounted drive. Never install into, or delete, a folder the app did not create.
 - **Git hygiene:** `.gitignore` must exclude `CLAUDE.local.md`, `.claude/settings.local.json`, `node_modules/`, `dist/`, `.env`, local auth caches, and `shortcuts.vdf` backups.
 - **Verification rule:** Confirm full keyboard reachability (`Arrow` keys, `Enter`, `Escape`) with zero focus traps before calling a UI change complete; flag real gamepad, Game Mode, and Proton checks as requiring a Steam Deck deploy test.

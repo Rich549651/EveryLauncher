@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Proton } from '../../src/main/runtime/proton';
 import { run } from '../../src/main/runtime/spawn';
 import { Storage } from '../../src/main/runtime/storage';
 import { ToolManager, type Tool } from '../../src/main/runtime/tools';
@@ -20,7 +21,8 @@ afterEach(() => rm(dir, { recursive: true }));
 const good = 'a'.repeat(32);
 const epic = (code: string | null) => {
   const legendary = new Legendary(join(dir, 'epic'), async () => resolve('tests/fixtures/fake-legendary.py'), run);
-  return createEpicStore({ legendary, installs: new EpicInstalls(legendary, join(dir, 'partials.json')), cacheFile: join(dir, 'cache.json'), login: { open: async () => code, cancel: () => {} } });
+  const proton = new Proton({ steamRoot: join(dir, 'steam'), prefixes: join(dir, 'prefixes'), logs: join(dir, 'logs') }, async () => resolve('tests/fixtures/fake-umu.py'), run);
+  return createEpicStore({ legendary, proton, installs: new EpicInstalls(legendary, join(dir, 'partials.json')), cacheFile: join(dir, 'cache.json'), login: { open: async () => code, cancel: () => {} } });
 };
 
 it('signs in, lists games safely and signs out', async () => {
@@ -77,6 +79,21 @@ it('only keeps a download whose checksum matches', async () => {
   await writeFile(path, 'tampered');
   await new ToolManager(dir, download).ensure(tool);
   expect(await readFile(path)).toEqual(body);
+});
+
+it('takes one program out of a tar archive', async () => {
+  const body = Buffer.from('#!/bin/sh\necho ok\n');
+  const entry = (name: string, data: Buffer) => {
+    const header = Buffer.alloc(512);
+    header.write(name);
+    header.write(data.length.toString(8).padStart(11, '0'), 124);
+    return Buffer.concat([header, data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+  };
+  const tar = Buffer.concat([entry('umu/', Buffer.alloc(0)), entry('umu/other', Buffer.from('no')), entry('umu/tool', body), Buffer.alloc(1024)]);
+  const tool: Tool = { file: 't-1', label: 'Test', url: 'https://example.invalid/t', member: 'umu/tool', sha256: createHash('sha256').update(body).digest('hex') };
+  const tools = (data: Buffer) => new ToolManager(dir, async () => new Response(new Uint8Array(data)));
+  await expect(tools(body).ensure(tool)).rejects.toMatchObject({ code: 'bad-file' });
+  expect((await run(await tools(tar).ensure(tool), [])).stdout).toBe('ok\n');
 });
 
 describe('installing', () => {
@@ -147,6 +164,62 @@ describe('installing', () => {
     await expect(store.install(ref, options(), context().ctx)).rejects.toThrow('did not finish');
     expect(await game(store)).toMatchObject({ installed: false, partial: true });
     expect(await readdir(folder())).toContain('worker.pid');
+  });
+
+  describe('playing', () => {
+    const installed = async () => {
+      const store = await signedIn();
+      await store.install(ref, options(), context().ctx);
+      return store;
+    };
+    const launched = () => vi.waitFor(async () => JSON.parse(await readFile(join(folder(), 'launched.json'), 'utf8')) as { args: string[]; env: Record<string, string> });
+
+    it('runs in its own prefix with the newest usable Proton, until the game closes', async () => {
+      const store = await installed();
+      for (const name of ['GE-Proton9-20', 'GE-Proton10-9', 'GE-Proton10-25', 'GE-Proton8-30']) {
+        await mkdir(join(dir, 'steam/compatibilitytools.d', name), { recursive: true });
+        await writeFile(join(dir, 'steam/compatibilitytools.d', name, 'toolmanifest.vdf'), '');
+      }
+      await mkdir(join(dir, 'steam/compatibilitytools.d/GE-Proton11-1')); // incomplete
+      let open = true;
+      const playing = store.launch(ref, context().ctx).finally(() => (open = false));
+      const { args, env } = await launched();
+      expect(args).toEqual([join(folder(), 'bin/game.exe'), '-one', '-AUTH_PASSWORD=hunter2']);
+      expect(env).toEqual({
+        GAMEID: 'umu-default', STORE: 'egs', WINEPREFIX: join(dir, 'prefixes/epic/abc'), FROM_STORE: '1', LD_PRELOAD: null,
+        PROTONPATH: join(dir, 'steam/compatibilitytools.d/GE-Proton10-25'), STEAM_COMPAT_INSTALL_PATH: folder(),
+      });
+      expect(open).toBe(true);
+      await writeFile(join(folder(), 'quit'), '');
+      expect(await playing).toEqual({ exitCode: 0 });
+      const log = await readFile(join(dir, 'logs/epic-abc.log'), 'utf8');
+      expect(log).toContain('game.exe');
+      expect(log).not.toContain('hunter2');
+    });
+
+    it('stops the game when asked, and reports one that fails to start', async () => {
+      const store = await installed();
+      const { ctx, abort } = context();
+      const playing = store.launch(ref, ctx);
+      expect((await launched()).env['PROTONPATH']).toBe('GE-Proton');
+      abort.abort();
+      await expect(playing).rejects.toThrow();
+      expect(await readdir(folder())).toContain('stopped');
+      await writeFile(join(folder(), 'broken'), '');
+      await expect(store.launch(ref, context().ctx)).rejects.toThrow('closed while it was starting');
+    });
+
+    it('falls back to offline play only for games that allow it', async () => {
+      const store = await installed();
+      await writeFile(join(folder(), 'quit'), '');
+      await writeFile(join(dir, 'epic/offline'), '');
+      await store.launch(ref, context().ctx);
+      expect((await launched()).args.at(-1)).toBe('-AUTH_PASSWORD=');
+      await store.uninstall(ref, context().ctx);
+      await writeFile(join(dir, 'epic/online-only'), '');
+      await store.install(ref, options(), context().ctx);
+      await expect(store.launch(ref, context().ctx)).rejects.toThrow('cannot be played offline');
+    });
   });
 
   it('explains a full drive and a disconnected one', async () => {

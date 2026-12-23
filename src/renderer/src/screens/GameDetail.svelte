@@ -7,6 +7,7 @@
 
   let { game, onclose }: { game: Game; onclose: () => void } = $props();
   let confirming = $state(false);
+  let stopping = $state(false);
 
   const store = $derived(app.store(game.ref.store));
   const job = $derived(app.activeJob(game.ref));
@@ -25,11 +26,13 @@
     {#if game.sizeBytes}· {formatSize(game.sizeBytes)}{/if}
     {#if store?.demo}· Demo data{/if}
   </p>
-  {#if job}
+  {#if job?.kind === 'launch'}
+    <p>Playing now. The first start can take a few minutes while Proton is set up.</p>
+    <div class="row"><Button data-autofocus onclick={() => (stopping = true)}>Stop game</Button></div>
+  {:else if job}
     <Progress value={job.progress} label={KIND[job.kind]} />
     <div class="row"><Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>Cancel {KIND[job.kind].toLowerCase()}</Button></div>
   {:else}
-    {#if game.installed && !store?.capabilities.launch}<p>Playing games from {store?.name} is coming in a later version.</p>{/if}
     <div class="row">
       {#if primary}<Button variant="primary" data-autofocus onclick={primary.run}>{primary.label}</Button>{/if}
       {#if game.installed}<Button onclick={() => (confirming = true)}>{removeLabel}</Button>{/if}
@@ -38,6 +41,16 @@
     </div>
   {/if}
 </Dialog>
+
+{#if stopping && job?.kind === 'launch'}
+  <Dialog title={`Stop ${game.title}?`} onclose={() => (stopping = false)}>
+    <p>Anything you have not saved in the game will be lost.</p>
+    <div class="row">
+      <Button data-autofocus onclick={() => (stopping = false)}>Keep playing</Button>
+      <Button variant="danger" onclick={() => { stopping = false; void app.attempt(api.jobs.cancel(job.id)); }}>Stop game</Button>
+    </div>
+  </Dialog>
+{/if}
 
 {#if confirming}
   <Dialog title={`Uninstall ${game.title}?`} onclose={() => (confirming = false)}>

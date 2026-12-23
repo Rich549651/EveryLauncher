@@ -11,9 +11,21 @@ const TIMEOUT = 180_000;
 
 const gameSchema = z.object({ app_name: z.string(), app_title: z.string() });
 export type LegendaryGame = z.infer<typeof gameSchema>;
-const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number() }));
+const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number(), can_run_offline: z.boolean().optional() }));
 export type InstalledRecords = z.infer<typeof installedSchema>;
 const infoSchema = z.object({ manifest: z.object({ disk_size: z.number(), download_size: z.number() }) });
+
+const strings = z.array(z.string());
+const launchSchema = z.object({
+  game_directory: z.string().min(1),
+  game_executable: z.string().min(1),
+  working_directory: z.string().min(1),
+  game_parameters: strings,
+  user_parameters: strings,
+  egl_parameters: strings,
+  environment: z.record(z.string(), z.string()),
+});
+export type LaunchDetails = z.infer<typeof launchSchema>;
 
 /** Thin wrapper around the legendary command line, with its own config folder. */
 export class Legendary {
@@ -111,6 +123,33 @@ export class Legendary {
   async uninstall(id: string): Promise<void> {
     await this.exec(['-y', 'uninstall', id]);
     if (id in (await this.installed())) throw new AppError('internal', 'The game could not be removed.', true);
+  }
+
+  /**
+   * How to start a game, including a one-time sign-in token: never log or store it.
+   * We start the game ourselves because legendary exits at once, so it cannot say when the game closes.
+   */
+  async launchDetails(id: string, signal: AbortSignal): Promise<LaunchDetails> {
+    const attempt = async (extra: string[]) => {
+      const { code, stdout } = await this.exec(['launch', id, '--skip-version-check', '--no-wine', '--json', ...extra], {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]),
+      });
+      try {
+        return code === 0 ? launchSchema.parse(JSON.parse(stdout)) : null;
+      } catch {
+        return null;
+      }
+    };
+    const online = await attempt([]);
+    if (online) return online;
+    signal.throwIfAborted();
+    if (!(await this.isSignedIn())) throw new AppError('unavailable', 'Your Epic sign-in has expired. Sign in again.');
+    if (!(await this.installed())[id]?.can_run_offline) {
+      throw new AppError('unavailable', 'Epic Games could not be reached, and this game cannot be played offline.', true);
+    }
+    const offline = await attempt(['--offline']);
+    if (!offline) throw new AppError('unavailable', 'Epic Games support could not start this game.', true);
+    return offline;
   }
 
   /** Drops legendary's resume data for an unfinished download. */

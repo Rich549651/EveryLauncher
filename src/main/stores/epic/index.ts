@@ -1,9 +1,11 @@
-import { rm } from 'node:fs/promises';
+import { rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { z } from 'zod';
 import type { Game } from '../../../shared/domain';
 import { gameRefSchema } from '../../../shared/ipc';
 import { AppError } from '../../errors';
 import { atomicWrite, readIfExists } from '../../runtime/fs';
+import type { Proton } from '../../runtime/proton';
 import type { InstalledGame, StoreAdapter } from '../adapter';
 import type { EpicInstalls } from './installs';
 import type { Legendary } from './legendary';
@@ -14,12 +16,13 @@ type Cache = z.infer<typeof cacheSchema>;
 export interface EpicOptions {
   legendary: Legendary;
   installs: EpicInstalls;
+  proton: Proton;
   cacheFile: string;
   /** Shows Epic's sign-in page. Resolves to a one-time code, or null if the user cancelled. */
   login: { open(): Promise<string | null>; cancel(): void };
 }
 
-export function createEpicStore({ legendary, installs, cacheFile, login }: EpicOptions): StoreAdapter {
+export function createEpicStore({ legendary, installs, proton, cacheFile, login }: EpicOptions): StoreAdapter {
   let fetching: Promise<Cache> | undefined;
 
   const readCache = async (): Promise<Cache | null> => {
@@ -55,7 +58,7 @@ export function createEpicStore({ legendary, installs, cacheFile, login }: EpicO
     name: 'Epic Games',
     clientName: 'Epic Games',
     demo: false,
-    capabilities: { ownedLibrary: true, install: 'managed', uninstall: 'managed', launch: false, progress: true },
+    capabilities: { ownedLibrary: true, install: 'managed', uninstall: 'managed', progress: true },
     getStatus: status,
     auth: {
       begin: async () => {
@@ -96,6 +99,26 @@ export function createEpicStore({ legendary, installs, cacheFile, login }: EpicO
     },
     uninstall: (ref) => installs.uninstall(ref.id),
     discard: (ref) => installs.discard(ref.id),
-    launch: () => Promise.reject(new AppError('unavailable', 'Playing Epic games is not available yet.')),
+    launch: async ({ id }, ctx) => {
+      const game = (await legendary.installed())[id];
+      if (!game) throw new AppError('not-found', 'That game is not installed.');
+      if (!(await stat(game.install_path).catch(() => null))) {
+        throw new AppError('unavailable', "The game's files are missing. If it is on another drive, connect that first.", true);
+      }
+      const details = await legendary.launchDetails(id, ctx.signal);
+      const exitCode = await proton.launch(
+        {
+          store: 'epic',
+          id,
+          exe: join(details.game_directory, details.game_executable),
+          args: [...details.game_parameters, ...details.user_parameters, ...details.egl_parameters],
+          cwd: details.working_directory,
+          installPath: details.game_directory,
+          env: details.environment,
+        },
+        ctx,
+      );
+      return { exitCode };
+    },
   };
 }

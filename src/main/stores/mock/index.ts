@@ -87,7 +87,7 @@ function mockStore(config: MockConfig): StoreAdapter {
 }
 
 const viaLauncher: StoreCapabilities = {
-  ownedLibrary: false, install: 'via-launcher', uninstall: 'via-launcher', launch: true, progress: false,
+  ownedLibrary: false, install: 'via-launcher', uninstall: 'via-launcher', progress: false,
 };
 
 /** Invented titles only, so demo data can never be mistaken for a real library. */
@@ -95,7 +95,7 @@ export function createMockStores(epicState: StoreState = 'ready'): StoreAdapter[
   return [
     mockStore({
       id: 'epic', name: 'Epic Games', clientName: 'Epic Games', initial: epicState,
-      capabilities: { ownedLibrary: true, install: 'managed', uninstall: 'managed', launch: true, progress: true },
+      capabilities: { ownedLibrary: true, install: 'managed', uninstall: 'managed', progress: true },
       titles: [
         'Amber Circuit', 'Ashen Harbor', 'Beacon Nine', 'Bramble & Bone', 'Cinderline', 'Clockwork Tide',
         'Copper Saints', 'Drift Meridian', 'Echo Foundry', 'Emberwild', 'Farlight Station', 'Frostbound Relay',

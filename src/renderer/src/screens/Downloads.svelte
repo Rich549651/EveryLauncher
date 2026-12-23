@@ -6,7 +6,7 @@
 
   let { onlibrary }: { onlibrary: () => void } = $props();
   const STATE = { running: 'In progress', done: 'Finished', failed: 'Failed', cancelled: 'Cancelled' } as const;
-  const jobs = $derived([...app.jobs].reverse());
+  const jobs = $derived(app.jobs.filter((job) => job.kind !== 'launch').reverse());
 </script>
 
 {#if jobs.length === 0}

@@ -7,9 +7,10 @@ import { registerIpc, type Handlers } from './ipc/register';
 import { resolvePaths } from './paths';
 import { avoidDoubleTyping } from './runtime/env';
 import { JobManager } from './runtime/jobs';
+import { Proton } from './runtime/proton';
 import { Storage } from './runtime/storage';
 import { run } from './runtime/spawn';
-import { LEGENDARY, ToolManager } from './runtime/tools';
+import { LEGENDARY, ToolManager, UMU } from './runtime/tools';
 import { Ledger } from './steam/shortcuts/ledger';
 import { SteamService } from './steam/shortcuts/service';
 import type { StoreAdapter, JobContext } from './stores/adapter';
@@ -34,12 +35,15 @@ function createStores(): StoreAdapter[] {
   if (demo) return createMockStores(demo);
   // Test doubles, never honoured in the packaged app.
   const testTool = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LEGENDARY'];
+  const testUmu = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_UMU'];
   const testLogin = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
   const tools = new ToolManager(paths.bin);
   const legendary = new Legendary(paths.epicConfig, testTool ? async () => testTool : () => tools.ensure(LEGENDARY), run);
   const login = new EpicLogin(() => window, testLogin ? { start: `${testLogin}/login`, finish: `${testLogin}/redirect` } : undefined);
+  const proton = new Proton(paths, testUmu ? async () => testUmu : () => tools.ensure(UMU), run);
+  const installs = new EpicInstalls(legendary, paths.epicPartials);
   const others = createMockStores().filter((store) => store.id !== 'epic');
-  return [createEpicStore({ legendary, installs: new EpicInstalls(legendary, paths.epicPartials), cacheFile: paths.epicLibrary, login }), ...others];
+  return [createEpicStore({ legendary, installs, proton, cacheFile: paths.epicLibrary, login }), ...others];
 }
 
 function createHandlers(): Handlers {

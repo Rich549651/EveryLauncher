@@ -73,7 +73,8 @@ class AppState {
       this.jobs = jobs;
       if (ended.length === 0) return;
       const job = ended[ended.length - 1]!;
-      this.notify(`${job.label}: ${KIND[job.kind].toLowerCase()} ${ENDED[job.state]}${job.error ? `. ${job.error}` : ''}`);
+      const closed = job.kind === 'launch' && job.state !== 'failed';
+      if (!closed) this.notify(`${job.label}: ${KIND[job.kind].toLowerCase()} ${ENDED[job.state]}${job.error ? `. ${job.error}` : ''}`);
       void this.reload();
     });
   }
@@ -85,12 +86,12 @@ const GB = 1024 ** 3;
 export const formatSize = (bytes: number) =>
   bytes >= 100 * GB ? `${Math.round(bytes / GB)} GB` : bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
 
-/** What A or X does for a game, following the store's capabilities. Undefined when there is nothing to do yet. */
+/** What A or X does for a game, following the store's capabilities. Undefined until its store has loaded. */
 export function primaryAction(game: Game): { label: string; run: () => unknown } | undefined {
   const store = app.store(game.ref.store);
   if (!store) return undefined;
   const { capabilities, clientName } = store;
-  if (game.installed) return capabilities.launch ? { label: 'Play', run: () => app.attempt(api.games.launch(game.ref)) } : undefined;
+  if (game.installed) return { label: 'Play', run: () => app.attempt(api.games.launch(game.ref)) };
   const install = () => app.attempt(api.games.install({ ref: game.ref }));
   if (capabilities.install === 'via-launcher') return { label: `Open ${clientName} to install`, run: install };
   if (game.partial) return { label: 'Resume install', run: install };

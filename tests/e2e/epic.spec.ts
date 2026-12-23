@@ -25,6 +25,7 @@ const test = base.extend<{ code: string; epic: { app: ElectronApplication; page:
         EVERYLAUNCHER_GAMES_DIR: join(root, 'games'),
         EVERYLAUNCHER_STEAM_ROOT: join(root, 'steam'),
         EVERYLAUNCHER_TEST_LEGENDARY: resolve('tests/fixtures/fake-legendary.py'),
+        EVERYLAUNCHER_TEST_UMU: resolve('tests/fixtures/fake-umu.py'),
         EVERYLAUNCHER_TEST_LOGIN: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
       },
     });
@@ -74,8 +75,21 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await page.keyboard.press('Enter');
   await expect(button(/Internal storage/)).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(button('Uninstall')).toBeFocused({ timeout: 10_000 });
-  await page.screenshot({ path: 'test-results/shots/epic-installed.png' });
+  await expect(button('Play')).toBeFocused({ timeout: 10_000 });
+  await page.keyboard.press('Enter');
+  await expect(button('Stop game')).toBeFocused();
+  await page.screenshot({ path: 'test-results/shots/epic-playing.png' });
+  await page.keyboard.press('Enter');
+  await expect(button('Keep playing')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(button('Stop game')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button('Keep playing')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(button('Play')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(button('Uninstall')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(button('Cancel')).toBeFocused();
   await page.keyboard.press('ArrowRight');

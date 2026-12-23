@@ -21,8 +21,6 @@ export interface StoreCapabilities {
   /** `managed`: we drive it. `via-launcher`: the store's own client does. */
   install: 'managed' | 'via-launcher';
   uninstall: 'managed' | 'via-launcher';
-  /** False while playing is not built yet. */
-  launch: boolean;
   progress: boolean;
 }
 

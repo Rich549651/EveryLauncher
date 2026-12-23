@@ -46,11 +46,17 @@ elif args[0] == 'install':
     if not flag('crash'):
         log('[DLManager] INFO: All done! Download manager quitting...')
         os.remove(resume)
-    installed[args[1]] = {'install_path': path, 'install_size': 3 * 1024 ** 2, 'title': 'x'}
+    installed[args[1]] = {'install_path': path, 'install_size': 3 * 1024 ** 2, 'title': 'x', 'can_run_offline': not flag('online-only')}
     save()
 elif args[0] == 'uninstall':
     path = installed.pop(args[1])['install_path']
     if '--keep-files' not in args: shutil.rmtree(path)
     save()
+elif args[0] == 'launch':
+    if flag('offline') and '--offline' not in args: sys.exit(1)
+    path = installed[args[1]]['install_path']
+    print(json.dumps({'game_directory': path, 'game_executable': 'bin/game.exe', 'working_directory': path, 'game_parameters': ['-one'],
+                      'user_parameters': [], 'egl_parameters': ['-AUTH_PASSWORD=' + ('' if '--offline' in args else 'hunter2')],
+                      'environment': {'FROM_STORE': '1'}, 'launch_command': []}))
 else:
     sys.exit(2)

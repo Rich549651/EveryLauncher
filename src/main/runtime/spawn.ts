@@ -10,12 +10,15 @@ export function redact(line: string): string {
 
 export interface RunOptions {
   env?: Record<string, string>;
+  cwd?: string;
   signal?: AbortSignal;
   /**
    * For tools with worker processes: stop the whole group as Ctrl+C would, so it can save its
    * progress, and wait for it to exit. The result then resolves; check the signal afterwards.
    */
   graceful?: boolean;
+  /** For games: ignore stdout, and finish when the program exits even if a helper keeps running. */
+  discardOutput?: boolean;
   /** Receives stderr lines, where tools report progress, with secrets already removed. */
   onLine?: (line: string) => void;
 }
@@ -27,17 +30,18 @@ export interface RunResult {
 
 export type Runner = (command: string, args: readonly string[], options?: RunOptions) => Promise<RunResult>;
 
-/** Runs a program with an argument array. There is deliberately no shell option. */
 const STOP_TIMEOUT = 20_000;
 
+/** Runs a program with an argument array. There is deliberately no shell option. */
 export const run: Runner = (command, args, options = {}) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       env: childEnv(process.env, options.env),
+      cwd: options.cwd,
       signal: options.graceful ? undefined : options.signal,
       detached: options.graceful,
       shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', options.discardOutput ? 'ignore' : 'pipe', 'pipe'],
     });
     let timer: NodeJS.Timeout | undefined;
     const stop = () => {
@@ -56,10 +60,10 @@ export const run: Runner = (command, args, options = {}) =>
       else options.signal?.addEventListener('abort', stop, { once: true });
     }
     const output: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => output.push(chunk));
-    createInterface({ input: child.stderr }).on('line', (line) => options.onLine?.(redact(line)));
+    child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
+    createInterface({ input: child.stderr! }).on('line', (line) => options.onLine?.(redact(line)));
     child.once('error', reject);
-    child.once('close', (code) => {
+    child.once(options.discardOutput ? 'exit' : 'close', (code: number | null) => {
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', stop);
       resolve({ code: code ?? -1, stdout: Buffer.concat(output).toString('utf8') });

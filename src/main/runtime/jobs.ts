@@ -31,6 +31,11 @@ export class JobManager {
     );
     if (clash) throw new AppError('conflict', `${request.label} is already in progress.`);
 
+    if (request.kind === 'launch') {
+      const other = [...this.jobs.values()].find(({ job }) => job.state === 'running' && job.kind === 'launch');
+      if (other) throw new AppError('conflict', `${other.job.label} is still running. Close it first.`);
+    }
+
     const job: Job = { ...request, id: randomUUID(), state: 'running' };
     const abort = new AbortController();
     this.jobs.set(job.id, { job, abort });
