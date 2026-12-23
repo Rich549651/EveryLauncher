@@ -12,6 +12,8 @@ export function resolvePaths(env: NodeJS.ProcessEnv, home = homedir()) {
     bin: join(data, 'bin'),
     epicConfig: join(data, 'epic'),
     epicLibrary: join(data, 'state/epic-library.json'),
+    epicPartials: join(data, 'state/epic-partials.json'),
+    games: env['EVERYLAUNCHER_GAMES_DIR'] ?? join(home, 'Games/EveryLauncher'),
     shims: join(data, 'shims'),
     electron: join(data, 'electron'),
   };

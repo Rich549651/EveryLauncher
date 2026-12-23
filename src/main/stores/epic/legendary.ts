@@ -1,14 +1,19 @@
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { InstallInfo } from '../../../shared/domain';
 import { AppError } from '../../errors';
 import { readIfExists } from '../../runtime/fs';
-import type { Runner } from '../../runtime/spawn';
+import type { Runner, RunOptions } from '../../runtime/spawn';
+import type { JobContext } from '../adapter';
 
 const TIMEOUT = 180_000;
 
 const gameSchema = z.object({ app_name: z.string(), app_title: z.string() });
 export type LegendaryGame = z.infer<typeof gameSchema>;
+const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number() }));
+export type InstalledRecords = z.infer<typeof installedSchema>;
+const infoSchema = z.object({ manifest: z.object({ disk_size: z.number(), download_size: z.number() }) });
 
 /** Thin wrapper around the legendary command line, with its own config folder. */
 export class Legendary {
@@ -56,7 +61,64 @@ export class Legendary {
     }
   }
 
-  private async exec(args: readonly string[]) {
+  async installInfo(id: string): Promise<InstallInfo> {
+    const { code, stdout } = await this.exec(['info', id, '--platform', 'Windows', '--json']);
+    try {
+      if (code !== 0) throw new Error();
+      const { manifest } = infoSchema.parse(JSON.parse(stdout));
+      return { downloadBytes: manifest.download_size, installBytes: manifest.disk_size };
+    } catch {
+      throw new AppError('unavailable', "The game's size could not be loaded from Epic Games.", true);
+    }
+  }
+
+  /** Read directly: the format is fixed by the pinned version, and starting legendary takes a second. */
+  async installed(): Promise<InstalledRecords> {
+    const raw = await readIfExists(join(this.configDir, 'installed.json'));
+    if (!raw?.length) return {};
+    try {
+      return installedSchema.parse(JSON.parse(raw.toString('utf8')));
+    } catch {
+      throw new AppError('bad-file', 'The list of installed Epic games could not be read.', true);
+    }
+  }
+
+  async install(id: string, basePath: string, folder: string, ctx: JobContext): Promise<void> {
+    let finished = false;
+    const { stdout } = await this.exec(
+      ['-y', 'install', id, '--platform', 'Windows', '--base-path', basePath, '--game-folder', folder, '--skip-sdl', '--skip-dlcs'],
+      {
+        signal: ctx.signal,
+        graceful: true,
+        onLine: (line) => {
+          const percent = /= Progress: ([\d.]+)%/.exec(line)?.[1];
+          if (percent) ctx.progress(Number(percent) / 100);
+          if (/All done! Download manager quitting|Download size is 0/.test(line)) finished = true;
+        },
+      },
+    );
+    const registered = id in (await this.installed());
+    if (finished && registered) return; // even if cancelled at the last moment
+    // If its downloader crashes, legendary still marks the game as installed. Undo that, keeping the files.
+    if (registered) await this.exec(['-y', 'uninstall', id, '--keep-files']);
+    ctx.signal.throwIfAborted();
+    if (/Not enough available disk space/.test(stdout)) throw new AppError('unavailable', 'There is not enough free space.', true);
+    if (/via Uplay/.test(stdout)) throw new AppError('unavailable', 'This game needs Ubisoft Connect, which is not supported yet.');
+    if (!(await this.isSignedIn())) throw new AppError('unavailable', 'Your Epic sign-in has expired. Sign in again.');
+    throw new AppError('unavailable', 'The download did not finish. Resume it to continue.', true);
+  }
+
+  async uninstall(id: string): Promise<void> {
+    await this.exec(['-y', 'uninstall', id]);
+    if (id in (await this.installed())) throw new AppError('internal', 'The game could not be removed.', true);
+  }
+
+  /** Drops legendary's resume data for an unfinished download. */
+  async forgetDownload(id: string): Promise<void> {
+    await rm(join(this.configDir, 'tmp', `${id}.resume`), { force: true });
+  }
+
+  private async exec(args: readonly string[], options: RunOptions = {}) {
     // legendary writes its token file with default permissions, so keep the folder private.
     await mkdir(this.configDir, { recursive: true, mode: 0o700 });
     await chmod(this.configDir, 0o700);
@@ -65,6 +127,7 @@ export class Legendary {
       return await this.run(tool, args, {
         env: { LEGENDARY_CONFIG_PATH: this.configDir },
         signal: AbortSignal.timeout(TIMEOUT),
+        ...options,
       });
     } catch {
       throw new AppError('unavailable', 'The Epic Games helper could not run.', true);

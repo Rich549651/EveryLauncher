@@ -19,6 +19,8 @@ class AppState {
   stores = $state.raw<Load<StoreInfo[]>>({ state: 'loading' });
   library = $state.raw<Load<Game[]>>({ state: 'loading' });
   jobs = $state.raw<Job[]>([]);
+  /** Game whose install prompt is open. */
+  installing = $state.raw<Game>();
   toast = $state('');
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -65,7 +67,9 @@ class AppState {
     void this.reload().then(() => this.reload(true));
     void unwrap(api.jobs.list()).then((jobs) => (this.jobs = jobs), () => {});
     return api.jobs.onChanged((jobs) => {
-      const ended = jobs.filter((job) => job.state !== 'running' && this.jobs.some((old) => old.id === job.id && old.state === 'running'));
+      // Quick jobs can finish before we ever see them running, so look for newly finished ones.
+      const known = new Set(this.jobs.filter((job) => job.state !== 'running').map((job) => job.id));
+      const ended = jobs.filter((job) => job.state !== 'running' && !known.has(job.id));
       this.jobs = jobs;
       if (ended.length === 0) return;
       const job = ended[ended.length - 1]!;
@@ -77,11 +81,18 @@ class AppState {
 
 export const app = new AppState();
 
-/** What A or X does for a game, following the store's capabilities. */
-export function primaryAction(game: Game): { label: string; run: () => Promise<unknown> } | undefined {
+const GB = 1024 ** 3;
+export const formatSize = (bytes: number) =>
+  bytes >= 100 * GB ? `${Math.round(bytes / GB)} GB` : bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+
+/** What A or X does for a game, following the store's capabilities. Undefined when there is nothing to do yet. */
+export function primaryAction(game: Game): { label: string; run: () => unknown } | undefined {
   const store = app.store(game.ref.store);
-  if (store?.capabilities.install === 'unavailable') return undefined;
-  if (game.installed) return { label: 'Play', run: () => app.attempt(api.games.launch(game.ref)) };
-  const label = store?.capabilities.install === 'via-launcher' ? `Open ${store.clientName} to install` : 'Install';
-  return { label, run: () => app.attempt(api.games.install(game.ref)) };
+  if (!store) return undefined;
+  const { capabilities, clientName } = store;
+  if (game.installed) return capabilities.launch ? { label: 'Play', run: () => app.attempt(api.games.launch(game.ref)) } : undefined;
+  const install = () => app.attempt(api.games.install({ ref: game.ref }));
+  if (capabilities.install === 'via-launcher') return { label: `Open ${clientName} to install`, run: install };
+  if (game.partial) return { label: 'Resume install', run: install };
+  return { label: 'Install', run: () => (app.installing = game) };
 }

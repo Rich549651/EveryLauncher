@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run } from '../../src/main/runtime/spawn';
+import { Storage } from '../../src/main/runtime/storage';
 import { ToolManager, type Tool } from '../../src/main/runtime/tools';
 import { createEpicStore } from '../../src/main/stores/epic';
+import { EpicInstalls } from '../../src/main/stores/epic/installs';
 import { Legendary } from '../../src/main/stores/epic/legendary';
 
 vi.mock('electron', () => ({}));
@@ -18,7 +20,7 @@ afterEach(() => rm(dir, { recursive: true }));
 const good = 'a'.repeat(32);
 const epic = (code: string | null) => {
   const legendary = new Legendary(join(dir, 'epic'), async () => resolve('tests/fixtures/fake-legendary.py'), run);
-  return createEpicStore({ legendary, cacheFile: join(dir, 'cache.json'), login: { open: async () => code, cancel: () => {} } });
+  return createEpicStore({ legendary, installs: new EpicInstalls(legendary, join(dir, 'partials.json')), cacheFile: join(dir, 'cache.json'), login: { open: async () => code, cancel: () => {} } });
 };
 
 it('signs in, lists games safely and signs out', async () => {
@@ -75,4 +77,107 @@ it('only keeps a download whose checksum matches', async () => {
   await writeFile(path, 'tampered');
   await new ToolManager(dir, download).ensure(tool);
   expect(await readFile(path)).toEqual(body);
+});
+
+describe('installing', () => {
+  const ref = { store: 'epic' as const, id: 'abc' };
+  const context = (abort = new AbortController()) => {
+    const seen: number[] = [];
+    return { abort, seen, ctx: { signal: abort.signal, progress: (v: number) => void seen.push(v), log: () => {} } };
+  };
+  const signedIn = async () => {
+    const store = epic(good);
+    await store.auth.complete({});
+    await store.getLibrary({ refresh: false });
+    return store;
+  };
+  const game = async (store: ReturnType<typeof epic>) => (await store.getLibrary({ refresh: false })).find((g) => g.ref.id === 'abc');
+  const folder = () => join(dir, 'games/Epic/Apple Test');
+  const options = () => ({ directory: join(dir, 'games') });
+
+  it('installs with progress, then uninstalls', async () => {
+    const store = await signedIn();
+    const { ctx, seen } = context();
+    await store.install(ref, options(), ctx);
+    expect([seen[0], seen.at(-1)]).toEqual([0, 1]);
+    expect(await game(store)).toEqual({ ref, title: 'Apple Test', installed: true, sizeBytes: 3 * 1024 ** 2 });
+    expect(await store.scanInstalled()).toHaveLength(1);
+    await expect(store.discard!(ref)).rejects.toMatchObject({ code: 'not-found' });
+    await store.uninstall(ref, ctx);
+    expect(await game(store)).toEqual({ ref, title: 'Apple Test', installed: false });
+    expect(await readdir(join(dir, 'games/Epic'))).toEqual([]);
+  });
+
+  it('cancels with every worker stopped, resumes in place, and blocks a second change meanwhile', async () => {
+    const store = await signedIn();
+    const { ctx, abort, seen } = context();
+    const work = store.install(ref, options(), ctx);
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(1));
+    await expect(store.install({ store: 'epic', id: 'Zed1' }, options(), context().ctx)).rejects.toMatchObject({ code: 'conflict' });
+    abort.abort();
+    await expect(work).rejects.toThrow();
+    const worker = Number(await readFile(join(folder(), 'worker.pid'), 'utf8'));
+    expect(() => process.kill(worker, 0)).toThrow();
+    expect(await game(store)).toMatchObject({ installed: false, partial: true });
+    await store.install(ref, {}, context().ctx);
+    expect(await game(store)).toMatchObject({ installed: true });
+    expect(await readdir(join(dir, 'games/Epic'))).toEqual(['Apple Test']);
+  });
+
+  it('deletes only the unfinished download it created', async () => {
+    const store = await signedIn();
+    await mkdir(folder(), { recursive: true });
+    await writeFile(join(folder(), 'mine.txt'), 'keep');
+    const { ctx, abort, seen } = context();
+    const work = store.install(ref, options(), ctx);
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(1));
+    abort.abort();
+    await expect(work).rejects.toThrow();
+    expect((await readdir(join(dir, 'games/Epic'))).sort()).toEqual(['Apple Test', 'Apple Test (abc)']);
+    await store.discard!(ref);
+    expect(await readdir(join(dir, 'games/Epic'))).toEqual(['Apple Test']);
+    expect(await readFile(join(folder(), 'mine.txt'), 'utf8')).toBe('keep');
+    expect(await readdir(join(dir, 'epic/tmp'))).toEqual([]);
+    expect((await game(store))?.partial).toBeUndefined();
+  });
+
+  it('does not trust an install whose downloader crashed', async () => {
+    const store = await signedIn();
+    await writeFile(join(dir, 'epic/crash'), '');
+    await expect(store.install(ref, options(), context().ctx)).rejects.toThrow('did not finish');
+    expect(await game(store)).toMatchObject({ installed: false, partial: true });
+    expect(await readdir(folder())).toContain('worker.pid');
+  });
+
+  it('explains a full drive and a disconnected one', async () => {
+    const store = await signedIn();
+    await writeFile(join(dir, 'epic/full'), '');
+    await expect(store.install(ref, options(), context().ctx)).rejects.toThrow('not enough free space');
+    await rm(join(dir, 'epic/full'));
+    await store.install(ref, {}, context().ctx);
+    await rename(join(dir, 'games'), join(dir, 'unplugged'));
+    await expect(store.uninstall(ref, context().ctx)).rejects.toThrow('not connected');
+    expect(await game(store)).toMatchObject({ installed: true });
+  });
+});
+
+it('offers writable Linux drives and hides their paths', async () => {
+  const card = join(dir, 'media/deck/my card');
+  await mkdir(card, { recursive: true });
+  const mounts = join(dir, 'mounts');
+  const escaped = card.replace(' ', '\\040');
+  await writeFile(mounts, [
+    '/dev/nvme0n1p8 /home ext4 rw 0 0',
+    `/dev/mmcblk0p1 ${escaped} ext4 rw,nosuid 0 0`,
+    `/dev/sda1 ${escaped} vfat rw 0 0`,
+    `/dev/sdb1 ${escaped} ext4 ro 0 0`,
+    `/dev/sdc1 ${dir}/media/gone ext4 rw 0 0`,
+  ].join('\n'));
+  const storage = new Storage(join(dir, 'not/yet/made'), mounts, join(dir, 'media/'));
+  const list = await storage.list();
+  expect(list.map((l) => l.label)).toEqual(['Internal storage', 'SD card']);
+  expect(list.every((l) => l.freeBytes > 0)).toBe(true);
+  expect(JSON.stringify(list)).not.toContain(dir);
+  expect(await storage.directory(list[1]!.id)).toBe(join(card, 'EveryLauncher'));
+  await expect(storage.directory('drive-nope')).rejects.toMatchObject({ code: 'not-found' });
 });

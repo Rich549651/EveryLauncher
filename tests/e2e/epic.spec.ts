@@ -22,6 +22,7 @@ const test = base.extend<{ code: string; epic: { app: ElectronApplication; page:
       env: {
         ...env,
         EVERYLAUNCHER_DATA_DIR: join(root, 'data'),
+        EVERYLAUNCHER_GAMES_DIR: join(root, 'games'),
         EVERYLAUNCHER_STEAM_ROOT: join(root, 'steam'),
         EVERYLAUNCHER_TEST_LEGENDARY: resolve('tests/fixtures/fake-legendary.py'),
         EVERYLAUNCHER_TEST_LOGIN: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
@@ -57,7 +58,29 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await page.keyboard.press('q');
   await expect(page.locator('[data-game]')).toHaveCount(2);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Back to library' })).toBeFocused();
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
+  await expect(button('Install')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Install Apple Test?' })).toContainText('Download: 1 MB. Space needed: 3 MB.');
+  await expect(button(/Internal storage/)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button('Cancel install')).toBeFocused();
+  await expect(page.getByRole('progressbar')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(button('Resume install')).toBeVisible();
+  await button('Delete partial download').focus();
+  await page.keyboard.press('Enter');
+  await expect(button('Install')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button(/Internal storage/)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button('Uninstall')).toBeFocused({ timeout: 10_000 });
+  await page.screenshot({ path: 'test-results/shots/epic-installed.png' });
+  await page.keyboard.press('Enter');
+  await expect(button('Cancel')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(button('Install')).toBeFocused();
 });
 
 test('Escape in the store page cancels', async ({ epic: { app, page } }) => {

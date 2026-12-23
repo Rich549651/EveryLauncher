@@ -64,6 +64,10 @@ export class JobManager {
     return job.id;
   }
 
+  isActive(game: GameRef): boolean {
+    return [...this.jobs.values()].some(({ job }) => job.state === 'running' && job.store === game.store && job.game?.id === game.id);
+  }
+
   cancel(id: string): void {
     const entry = this.jobs.get(id);
     if (!entry) throw new AppError('not-found', 'That job no longer exists.');

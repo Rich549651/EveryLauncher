@@ -3,7 +3,7 @@
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
   import Progress from '../components/Progress.svelte';
-  import { api, app, KIND, primaryAction } from '../state.svelte';
+  import { api, app, formatSize, KIND, primaryAction } from '../state.svelte';
 
   let { game, onclose }: { game: Game; onclose: () => void } = $props();
   let confirming = $state(false);
@@ -12,24 +12,29 @@
   const job = $derived(app.activeJob(game.ref));
   const primary = $derived(primaryAction(game));
   const removeLabel = $derived(store?.capabilities.uninstall === 'via-launcher' ? `Open ${store.clientName} to uninstall` : 'Uninstall');
+
+  async function discard() {
+    await app.attempt(api.games.discard(game.ref));
+    await app.reload();
+  }
 </script>
 
 <Dialog page title={game.title} {onclose}>
   <p class="muted">
-    {store?.name ?? game.ref.store} · {game.installed ? 'Installed' : 'Not installed'}
-    {#if game.sizeBytes}· {Math.round(game.sizeBytes / 1024 ** 3)} GB{/if}
+    {store?.name ?? game.ref.store} · {game.installed ? 'Installed' : game.partial ? 'Partly downloaded' : 'Not installed'}
+    {#if game.sizeBytes}· {formatSize(game.sizeBytes)}{/if}
     {#if store?.demo}· Demo data{/if}
   </p>
   {#if job}
     <Progress value={job.progress} label={KIND[job.kind]} />
     <div class="row"><Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>Cancel {KIND[job.kind].toLowerCase()}</Button></div>
-  {:else if !primary}
-    <p>Installing and playing {store?.name} games is coming in a later version.</p>
-    <div><Button onclick={onclose}>Back to library</Button></div>
   {:else}
+    {#if game.installed && !store?.capabilities.launch}<p>Playing games from {store?.name} is coming in a later version.</p>{/if}
     <div class="row">
-      <Button variant="primary" data-autofocus onclick={primary.run}>{primary.label}</Button>
+      {#if primary}<Button variant="primary" data-autofocus onclick={primary.run}>{primary.label}</Button>{/if}
       {#if game.installed}<Button onclick={() => (confirming = true)}>{removeLabel}</Button>{/if}
+      {#if game.partial}<Button onclick={discard}>Delete partial download</Button>{/if}
+      {#if !primary}<Button onclick={onclose}>Back to library</Button>{/if}
     </div>
   {/if}
 </Dialog>

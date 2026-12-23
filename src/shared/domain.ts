@@ -10,16 +10,31 @@ export interface Game {
   ref: GameRef;
   title: string;
   installed: boolean;
+  /** An unfinished download exists that can be resumed or deleted. */
+  partial?: boolean;
   sizeBytes?: number;
 }
 
 export interface StoreCapabilities {
   /** Can list owned games that are not installed. */
   ownedLibrary: boolean;
-  /** `managed`: we drive it. `via-launcher`: the store's own client does. `unavailable`: not built yet. */
-  install: 'managed' | 'via-launcher' | 'unavailable';
-  uninstall: 'managed' | 'via-launcher' | 'unavailable';
+  /** `managed`: we drive it. `via-launcher`: the store's own client does. */
+  install: 'managed' | 'via-launcher';
+  uninstall: 'managed' | 'via-launcher';
+  /** False while playing is not built yet. */
+  launch: boolean;
   progress: boolean;
+}
+
+export interface StorageLocation {
+  id: string;
+  label: string;
+  freeBytes: number;
+}
+
+export interface InstallInfo {
+  downloadBytes: number;
+  installBytes: number;
 }
 
 export type StoreState = 'needs-setup' | 'signed-out' | 'ready' | 'busy' | 'error';

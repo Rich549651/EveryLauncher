@@ -21,7 +21,13 @@ const api: EveryLauncherApi = {
     repair: call('stores:repair'),
   },
   library: { list: call('library:list'), refresh: call('library:refresh'), get: call('library:get') },
-  games: { install: call('games:install'), uninstall: call('games:uninstall'), launch: call('games:launch') },
+  games: {
+    locations: call('games:locations'),
+    installInfo: call('games:installInfo'),
+    install: call('games:install'),
+    discard: call('games:discard'),
+    uninstall: call('games:uninstall'), launch: call('games:launch'),
+  },
   jobs: {
     list: call('jobs:list'),
     cancel: call('jobs:cancel'),

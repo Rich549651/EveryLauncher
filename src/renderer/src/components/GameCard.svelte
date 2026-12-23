@@ -11,7 +11,8 @@
   <span class="art" style:background={`linear-gradient(160deg, hsl(${hue} 45% 32%), hsl(${(hue + 50) % 360} 50% 14%))`}>
     <span class="name">{game.title}</span>
     {#if job}<span class="tag">{job.progress === undefined ? 'Working' : `${Math.round(job.progress * 100)}%`}</span>
-    {:else if game.installed}<span class="tag">Installed</span>{/if}
+    {:else if game.installed}<span class="tag">Installed</span>
+    {:else if game.partial}<span class="tag">Paused</span>{/if}
   </span>
   <span class="label">{app.store(game.ref.store)?.name ?? game.ref.store}</span>
 </button>

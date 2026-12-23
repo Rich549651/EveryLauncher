@@ -3,6 +3,7 @@
   import Button from './components/Button.svelte';
   import Dialog from './components/Dialog.svelte';
   import HintBar from './components/HintBar.svelte';
+  import InstallDialog from './components/InstallDialog.svelte';
   import TabBar from './components/TabBar.svelte';
   import { focusContent, focusScope, startInput } from './input/focus.svelte';
   import Downloads from './screens/Downloads.svelte';
@@ -56,6 +57,10 @@
   <HintBar />
   <div class={['toast', app.toast && 'visible']} role="status">{app.toast}</div>
 </div>
+
+{#if app.installing}
+  <InstallDialog game={app.installing} onclose={() => (app.installing = undefined)} />
+{/if}
 
 {#if exiting}
   <Dialog title="Exit EveryLauncher?" onclose={() => (exiting = false)}>

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type {
-  AppInfo, AuthStep, Game, Job, Result, Settings, ShortcutPreview, SteamAccounts, StoreInfo, StoreStatus,
+  AppInfo, AuthStep, Game, InstallInfo, Job, Result, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
+  StoreStatus,
 } from './domain';
 import { STORE_IDS } from './domain';
 
@@ -22,7 +23,11 @@ export const requests = {
   'library:list': none,
   'library:refresh': none,
   'library:get': gameRefSchema,
-  'games:install': gameRefSchema,
+  'games:locations': none,
+  'games:installInfo': gameRefSchema,
+  /** The location is only omitted when resuming, or when the store's own client installs. */
+  'games:install': z.strictObject({ ref: gameRefSchema, location: z.string().regex(/^[a-z0-9-]{1,40}$/).optional() }),
+  'games:discard': gameRefSchema,
   'games:uninstall': gameRefSchema,
   'games:launch': gameRefSchema,
   'jobs:list': none,
@@ -51,7 +56,10 @@ export interface Responses {
   'library:list': Game[];
   'library:refresh': Game[];
   'library:get': Game;
+  'games:locations': StorageLocation[];
+  'games:installInfo': InstallInfo;
   'games:install': string;
+  'games:discard': void;
   'games:uninstall': string;
   'games:launch': string;
   'jobs:list': Job[];
@@ -84,7 +92,14 @@ export interface EveryLauncherApi {
     repair: Call<'stores:repair'>;
   };
   library: { list: Call<'library:list'>; refresh: Call<'library:refresh'>; get: Call<'library:get'> };
-  games: { install: Call<'games:install'>; uninstall: Call<'games:uninstall'>; launch: Call<'games:launch'> };
+  games: {
+    locations: Call<'games:locations'>;
+    installInfo: Call<'games:installInfo'>;
+    install: Call<'games:install'>;
+    discard: Call<'games:discard'>;
+    uninstall: Call<'games:uninstall'>;
+    launch: Call<'games:launch'>;
+  };
   jobs: {
     list: Call<'jobs:list'>;
     cancel: Call<'jobs:cancel'>;

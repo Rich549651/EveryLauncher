@@ -1,4 +1,4 @@
-import type { AuthStep, Game, GameRef, StoreCapabilities, StoreId, StoreStatus } from '../../shared/domain';
+import type { AuthStep, Game, GameRef, InstallInfo, StoreCapabilities, StoreId, StoreStatus } from '../../shared/domain';
 
 export interface JobContext {
   signal: AbortSignal;
@@ -12,7 +12,7 @@ export interface InstalledGame extends Game {
 }
 
 export interface InstallOptions {
-  /** Library folder; the adapter's default when omitted. */
+  /** Folder to install under. Omitted when resuming or when the store's client decides. */
   directory?: string;
 }
 
@@ -37,7 +37,11 @@ export interface StoreAdapter {
   };
   getLibrary(options: { refresh: boolean }): Promise<Game[]>;
   scanInstalled(): Promise<InstalledGame[]>;
+  /** Sizes for the install prompt. Only for stores with managed installs. */
+  installInfo?(ref: GameRef): Promise<InstallInfo>;
   install(ref: GameRef, options: InstallOptions, ctx: JobContext): Promise<void>;
+  /** Deletes an unfinished download. */
+  discard?(ref: GameRef): Promise<void>;
   uninstall(ref: GameRef, ctx: JobContext): Promise<void>;
   launch(ref: GameRef, ctx: JobContext): Promise<LaunchResult>;
   /** Only for stores that run a Windows client in a Proton prefix. */

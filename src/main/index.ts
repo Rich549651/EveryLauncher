@@ -7,12 +7,14 @@ import { registerIpc, type Handlers } from './ipc/register';
 import { resolvePaths } from './paths';
 import { avoidDoubleTyping } from './runtime/env';
 import { JobManager } from './runtime/jobs';
+import { Storage } from './runtime/storage';
 import { run } from './runtime/spawn';
 import { LEGENDARY, ToolManager } from './runtime/tools';
 import { Ledger } from './steam/shortcuts/ledger';
 import { SteamService } from './steam/shortcuts/service';
 import type { StoreAdapter, JobContext } from './stores/adapter';
 import { createEpicStore } from './stores/epic';
+import { EpicInstalls } from './stores/epic/installs';
 import { Legendary } from './stores/epic/legendary';
 import { EpicLogin } from './stores/epic/login';
 import { createMockStores } from './stores/mock';
@@ -37,11 +39,12 @@ function createStores(): StoreAdapter[] {
   const legendary = new Legendary(paths.epicConfig, testTool ? async () => testTool : () => tools.ensure(LEGENDARY), run);
   const login = new EpicLogin(() => window, testLogin ? { start: `${testLogin}/login`, finish: `${testLogin}/redirect` } : undefined);
   const others = createMockStores().filter((store) => store.id !== 'epic');
-  return [createEpicStore({ legendary, cacheFile: paths.epicLibrary, login }), ...others];
+  return [createEpicStore({ legendary, installs: new EpicInstalls(legendary, paths.epicPartials), cacheFile: paths.epicLibrary, login }), ...others];
 }
 
 function createHandlers(): Handlers {
   const config = new ConfigStore(paths.config);
+  const storage = new Storage(paths.games);
   const stores = new StoreRegistry(createStores());
   const steam = new SteamService(paths.steamRoot, paths.shims, config, new Ledger(paths.ledger));
   const jobs = new JobManager((list) => {
@@ -73,7 +76,20 @@ function createHandlers(): Handlers {
     'library:list': () => stores.library(false),
     'library:refresh': () => stores.library(true),
     'library:get': (ref) => stores.game(ref),
-    'games:install': (ref) => gameJob('install', ref, (adapter, ctx) => adapter.install(ref, {}, ctx)),
+    'games:locations': () => storage.list(),
+    'games:installInfo': async (ref) => {
+      const info = await stores.get(ref.store).installInfo?.(ref);
+      if (!info) throw new AppError('unavailable', 'This store installs games itself.');
+      return info;
+    },
+    'games:install': async ({ ref, location }) => {
+      const directory = location === undefined ? undefined : await storage.directory(location);
+      return gameJob('install', ref, (adapter, ctx) => adapter.install(ref, { directory }, ctx));
+    },
+    'games:discard': async (ref) => {
+      if (jobs.isActive(ref)) throw new AppError('conflict', 'Cancel the download first.');
+      await stores.get(ref.store).discard?.(ref);
+    },
     'games:uninstall': (ref) => gameJob('uninstall', ref, (adapter, ctx) => adapter.uninstall(ref, ctx)),
     'games:launch': (ref) => gameJob('launch', ref, (adapter, ctx) => adapter.launch(ref, ctx)),
     'jobs:list': async () => jobs.list(),

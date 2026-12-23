@@ -4,7 +4,8 @@ import type { Game } from '../../../shared/domain';
 import { gameRefSchema } from '../../../shared/ipc';
 import { AppError } from '../../errors';
 import { atomicWrite, readIfExists } from '../../runtime/fs';
-import type { StoreAdapter } from '../adapter';
+import type { InstalledGame, StoreAdapter } from '../adapter';
+import type { EpicInstalls } from './installs';
 import type { Legendary } from './legendary';
 
 const cacheSchema = z.array(z.object({ id: z.string(), title: z.string() }));
@@ -12,14 +13,13 @@ type Cache = z.infer<typeof cacheSchema>;
 
 export interface EpicOptions {
   legendary: Legendary;
+  installs: EpicInstalls;
   cacheFile: string;
   /** Shows Epic's sign-in page. Resolves to a one-time code, or null if the user cancelled. */
   login: { open(): Promise<string | null>; cancel(): void };
 }
 
-const notYet = () => Promise.reject(new AppError('unavailable', 'Installing and playing Epic games is not available yet.'));
-
-export function createEpicStore({ legendary, cacheFile, login }: EpicOptions): StoreAdapter {
+export function createEpicStore({ legendary, installs, cacheFile, login }: EpicOptions): StoreAdapter {
   let fetching: Promise<Cache> | undefined;
 
   const readCache = async (): Promise<Cache | null> => {
@@ -38,6 +38,16 @@ export function createEpicStore({ legendary, cacheFile, login }: EpicOptions): S
       if (await legendary.isSignedIn()) await atomicWrite(cacheFile, JSON.stringify(games));
       return games;
     })().finally(() => (fetching = undefined)));
+  const describe = async (games: Cache): Promise<Game[]> => {
+    const [installed, partials] = await Promise.all([legendary.installed(), installs.partials()]);
+    return games.map(({ id, title }) => ({
+      ref: { store: 'epic', id },
+      title,
+      installed: id in installed,
+      ...(installed[id] && { sizeBytes: installed[id].install_size }),
+      ...(id in partials && !(id in installed) && { partial: true }),
+    }));
+  };
   const status = async () => ({ state: (await legendary.isSignedIn()) ? ('ready' as const) : ('signed-out' as const) });
 
   return {
@@ -45,7 +55,7 @@ export function createEpicStore({ legendary, cacheFile, login }: EpicOptions): S
     name: 'Epic Games',
     clientName: 'Epic Games',
     demo: false,
-    capabilities: { ownedLibrary: true, install: 'unavailable', uninstall: 'unavailable', progress: false },
+    capabilities: { ownedLibrary: true, install: 'managed', uninstall: 'managed', launch: false, progress: true },
     getStatus: status,
     auth: {
       begin: async () => {
@@ -75,11 +85,17 @@ export function createEpicStore({ legendary, cacheFile, login }: EpicOptions): S
           throw error;
         });
       }
-      return (games ?? []).map(({ id, title }) => ({ ref: { store: 'epic', id }, title, installed: false }));
+      return describe(games ?? []);
     },
-    scanInstalled: async () => [],
-    install: notYet,
-    uninstall: notYet,
-    launch: notYet,
+    scanInstalled: async () => (await describe((await readCache()) ?? [])).filter((game): game is InstalledGame => game.installed),
+    installInfo: (ref) => legendary.installInfo(ref.id),
+    install: async (ref, { directory }, ctx) => {
+      const game = (await readCache())?.find(({ id }) => id === ref.id);
+      if (!game) throw new AppError('not-found', 'That game is not in your library.');
+      await installs.install(game.id, game.title, directory, ctx);
+    },
+    uninstall: (ref) => installs.uninstall(ref.id),
+    discard: (ref) => installs.discard(ref.id),
+    launch: () => Promise.reject(new AppError('unavailable', 'Playing Epic games is not available yet.')),
   };
 }

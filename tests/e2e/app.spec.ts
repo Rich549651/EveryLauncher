@@ -29,6 +29,7 @@ const test = base.extend<{ demoState: string; launched: Launched }>({
       env: {
         ...(process.env as Record<string, string>),
         EVERYLAUNCHER_DATA_DIR: join(root, 'data'),
+        EVERYLAUNCHER_GAMES_DIR: join(root, 'games'),
         EVERYLAUNCHER_STEAM_ROOT: steam,
         EVERYLAUNCHER_DEMO_STATE: demoState,
       },
@@ -99,7 +100,9 @@ async function expectAllReachable(page: Page): Promise<number> {
   return count;
 }
 
-const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/shots/${name}.png` });
+/** For people to look at, not an assertion. Capturing can fail briefly while the machine is busy. */
+const shot = (page: Page, name: string) =>
+  expect(async () => void (await page.screenshot({ path: `test-results/shots/${name}.png` }))).toPass({ timeout: 10_000 });
 
 test('window is 1280x800 and isolated from Node', async ({ launched: { page } }) => {
   await expect(page.locator('[data-game]')).toHaveCount(24);
@@ -161,11 +164,18 @@ test('install, cancel, uninstall', async ({ launched: { page } }) => {
   await press(page, 'ArrowRight', 'Enter');
   await expect(page.getByRole('button', { name: 'Install', exact: true })).toBeFocused();
   await press(page, 'Enter');
+  await expect(page.getByRole('button', { name: /Internal storage/ })).toBeFocused();
+  await expectAllReachable(page);
+  await shot(page, 'install');
+  await page.getByRole('button', { name: /Internal storage/ }).focus();
+  await press(page, 'Enter');
   // The Install button disappears; focus must land on its replacement.
   await expect(page.getByRole('button', { name: 'Cancel install' })).toBeFocused();
   await press(page, 'Enter');
   await expect(page.getByRole('status')).toContainText('cancelled');
   await expect(page.getByRole('button', { name: 'Install', exact: true })).toBeFocused();
+  await press(page, 'Enter');
+  await expect(page.getByRole('button', { name: /Internal storage/ })).toBeFocused();
   await press(page, 'Enter');
   await expect(page.getByRole('button', { name: 'Play' })).toBeFocused({ timeout: 15_000 });
   await press(page, 'ArrowRight', 'Enter');
