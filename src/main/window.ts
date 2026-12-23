@@ -6,7 +6,8 @@ const devUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 const pageFile = join(import.meta.dirname, '../renderer/index.html');
 export const pageUrl = devUrl ?? pathToFileURL(pageFile).href;
 
-export function createWindow(): BrowserWindow {
+/** With `failure`, shows only that message, for a game that was started from Steam. */
+export function createWindow(failure?: string): BrowserWindow {
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -26,6 +27,6 @@ export function createWindow(): BrowserWindow {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
-  void window.loadURL(pageUrl);
+  void window.loadURL(failure === undefined ? pageUrl : `${pageUrl}#failed=${encodeURIComponent(failure)}`);
   return window;
 }

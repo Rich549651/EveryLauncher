@@ -1,12 +1,13 @@
 import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+const HEADLESS = ['--ozone-platform=headless', '--ozone-override-screen-size=1280,800'];
 const good = 'a'.repeat(32);
-const test = base.extend<{ code: string; epic: { app: ElectronApplication; page: Page } }>({
+const test = base.extend<{ code: string; epic: { app: ElectronApplication; page: Page; root: string; env: Record<string, string> } }>({
   code: [good, { option: true }],
   epic: async ({ code }, use) => {
     const root = await mkdtemp(join(tmpdir(), 'el-epic-'));
@@ -17,20 +18,21 @@ const test = base.extend<{ code: string; epic: { app: ElectronApplication; page:
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     const env = { ...process.env } as Record<string, string>;
     delete env['EVERYLAUNCHER_DEMO_STATE'];
-    const app = await _electron.launch({
-      args: ['--ozone-platform=headless', '--ozone-override-screen-size=1280,800', '.'],
-      env: {
-        ...env,
+    await mkdir(join(root, 'steam/config'), { recursive: true });
+    await mkdir(join(root, 'steam/userdata/1/config'), { recursive: true });
+    await writeFile(join(root, 'steam/config/loginusers.vdf'), '"users"{"76561197960265729"{"timestamp" "5"}}');
+    Object.assign(env, {
+        EVERYLAUNCHER_TEST_APPIMAGE: '/apps/EveryLauncher.AppImage',
         EVERYLAUNCHER_DATA_DIR: join(root, 'data'),
         EVERYLAUNCHER_GAMES_DIR: join(root, 'games'),
         EVERYLAUNCHER_STEAM_ROOT: join(root, 'steam'),
         EVERYLAUNCHER_TEST_LEGENDARY: resolve('tests/fixtures/fake-legendary.py'),
         EVERYLAUNCHER_TEST_UMU: resolve('tests/fixtures/fake-umu.py'),
         EVERYLAUNCHER_TEST_LOGIN: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-      },
     });
+    const app = await _electron.launch({ args: [...HEADLESS, '.'], env });
     const page = await app.firstWindow();
-    await use({ app, page });
+    await use({ app, page, root, env });
     await app.close().catch(() => {});
     server.closeAllConnections();
     server.close();
@@ -49,7 +51,7 @@ async function openLogin(app: ElectronApplication, page: Page): Promise<Page> {
   return login;
 }
 
-test('signs in through the store page and shows the library', async ({ epic: { app, page } }) => {
+test('signs in through the store page and shows the library', async ({ epic: { app, page, root, env } }) => {
   const login = await openLogin(app, page);
   expect(await login.evaluate(() => [typeof (globalThis as never)['everylauncher'], typeof (globalThis as never)['require'], innerWidth, innerHeight]))
     .toEqual(['undefined', 'undefined', 1280, 640]);
@@ -89,6 +91,34 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await page.keyboard.press('Enter');
   await expect(button('Play')).toBeFocused();
   await page.keyboard.press('ArrowRight');
+  await expect(button('Add to Steam')).toBeFocused();
+  await page.screenshot({ path: 'test-results/shots/epic-add.png' });
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toContainText('now in your Steam library');
+  await expect(button('Add to Steam')).toHaveCount(0);
+  await expect(page.getByText('· In Steam')).toBeVisible();
+  expect((await readFile(join(root, 'steam/userdata/1/config/shortcuts.vdf'))).toString('latin1')).toContain('--run epic:abc');
+
+  // Start it the way its Steam shortcut does, next to the running app.
+  const game = join(root, 'games/Epic/Apple Test');
+  await rm(join(game, 'launched.json'));
+  const direct = await _electron.launch({ args: [...HEADLESS, '.', '--run', 'epic:abc'], env });
+  const closed = direct.waitForEvent('close');
+  await expect.poll(() => readFile(join(game, 'launched.json'), 'utf8').catch(() => '')).toContain('-one');
+  expect(direct.windows()).toHaveLength(0);
+  await writeFile(join(game, 'quit'), '');
+  await closed;
+
+  // Steam's own "Exit game" ends our process, which has to take the game with it.
+  await rm(join(game, 'quit'));
+  await rm(join(game, 'launched.json'));
+  await rm(join(game, 'stopped'), { force: true });
+  const exited = await _electron.launch({ args: [...HEADLESS, '.', '--run', 'epic:abc'], env });
+  await expect.poll(() => readFile(join(game, 'launched.json'), 'utf8').catch(() => '')).toContain('-one');
+  exited.process().kill('SIGTERM');
+  await expect.poll(() => readFile(join(game, 'stopped')).then(() => true, () => false)).toBe(true);
+
+  await button('Uninstall').focus();
   await expect(button('Uninstall')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(button('Cancel')).toBeFocused();
@@ -133,4 +163,15 @@ test.describe('rejected sign-in', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
+});
+
+test('explains why a game started from Steam cannot run', async ({ epic: { env } }) => {
+  const app = await _electron.launch({ args: [...HEADLESS, '.', '--run', 'epic:gone'], env });
+  const page = await app.firstWindow();
+  await expect(page.getByRole('dialog')).toContainText('That game is not installed.');
+  await expect(page.getByRole('button', { name: 'Close' })).toBeFocused();
+  await page.screenshot({ path: 'test-results/shots/run-failed.png' });
+  const closed = app.waitForEvent('close');
+  await page.keyboard.press('Escape').catch(() => {}); // the window is gone before the key is released
+  await closed;
 });

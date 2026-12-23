@@ -13,6 +13,8 @@ export interface Game {
   /** An unfinished download exists that can be resumed or deleted. */
   partial?: boolean;
   sizeBytes?: number;
+  /** Has a shortcut in the selected Steam account. */
+  inSteam?: boolean;
 }
 
 export interface StoreCapabilities {

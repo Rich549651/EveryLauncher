@@ -2,6 +2,7 @@ import { lstat, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AppError } from '../../errors';
 import { atomicWrite, isErrno, readIfExists, writeNew } from '../../runtime/fs';
+import { acquireLock } from '../../runtime/lock';
 import { EMPTY_SHORTCUTS } from './merge';
 
 const KEEP_BACKUPS = 10;
@@ -26,7 +27,7 @@ export interface WriteOptions {
 export async function writeShortcuts(options: WriteOptions): Promise<{ changed: boolean; backup: string | null }> {
   const { file, backupDir, mutate } = options;
   await mkdir(backupDir, { recursive: true, mode: 0o700 });
-  const release = await acquireLock(join(backupDir, '.lock'));
+  const release = await acquireLock(join(backupDir, '.lock'), 'Another shortcut update is in progress.');
   try {
     await requireSteamClosed(options);
     const info = await lstat(file).catch((error: unknown) => {
@@ -39,13 +40,7 @@ export async function writeShortcuts(options: WriteOptions): Promise<{ changed: 
     const next = mutate(original ?? EMPTY_SHORTCUTS);
     if (original?.equals(next)) return { changed: false, backup: null };
 
-    let backup: string | null = null;
-    if (original) {
-      const stamp = (options.now?.() ?? new Date()).toISOString().replace(/[-:.]/g, '');
-      backup = join(backupDir, `shortcuts.${stamp}.vdf`);
-      await writeNew(backup, original, 0o600);
-      if (!(await readFile(backup)).equals(original)) throw new AppError('internal', 'The backup could not be verified.');
-    }
+    const backup = original && (await backUp(original, backupDir, options.now?.()));
     await options.beforeCommit?.();
 
     await atomicWrite(file, next, info ? info.mode & 0o777 : 0o644, async () => {
@@ -57,40 +52,25 @@ export async function writeShortcuts(options: WriteOptions): Promise<{ changed: 
     if (!(await readFile(file)).equals(next)) {
       throw new AppError('internal', `shortcuts.vdf could not be verified after writing. Backup: ${backup ?? 'none'}`);
     }
-    await pruneBackups(backupDir);
     return { changed: true, backup };
   } finally {
     await release();
   }
 }
 
+/** Saves a verified copy and keeps only the newest ones. */
+export async function backUp(data: Buffer, backupDir: string, now = new Date()): Promise<string> {
+  await mkdir(backupDir, { recursive: true, mode: 0o700 });
+  const path = join(backupDir, `shortcuts.${now.toISOString().replace(/[-:.]/g, '')}.vdf`);
+  await writeNew(path, data, 0o600);
+  if (!(await readFile(path)).equals(data)) throw new AppError('internal', 'The backup could not be verified.');
+  await pruneBackups(backupDir);
+  return path;
+}
+
 async function requireSteamClosed({ isSteamRunning }: WriteOptions): Promise<void> {
   if (await isSteamRunning()) {
     throw new AppError('steam-running', 'Steam is running, so its shortcut list cannot be edited directly.', true);
-  }
-}
-
-async function acquireLock(path: string): Promise<() => Promise<void>> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      await writeNew(path, String(process.pid), 0o600);
-      return () => rm(path, { force: true });
-    } catch (error) {
-      if (!isErrno(error, 'EEXIST')) throw error;
-      const pid = Number((await readIfExists(path))?.toString());
-      if (!pid || isAlive(pid)) break;
-      await rm(path, { force: true }); // left behind by a crash
-    }
-  }
-  throw new AppError('conflict', 'Another shortcut update is in progress.', true);
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return !isErrno(error, 'ESRCH');
   }
 }
 

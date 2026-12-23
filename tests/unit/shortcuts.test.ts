@@ -1,9 +1,13 @@
-import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConfigStore } from '../../src/main/config/store';
+import { acquireLock } from '../../src/main/runtime/lock';
 import { appIdOf, EMPTY_SHORTCUTS, entriesOf, mergeShortcuts, parseShortcuts } from '../../src/main/steam/shortcuts/merge';
 import { Ledger } from '../../src/main/steam/shortcuts/ledger';
+import { SteamService } from '../../src/main/steam/shortcuts/service';
+import { parseRunArgument } from '../../src/main/steam/shortcuts/shim';
 import { writeShortcuts, type WriteOptions } from '../../src/main/steam/shortcuts/writer';
 import { findKey, serializeBinary, type VdfNode } from '../../src/main/steam/vdf/binary';
 
@@ -187,5 +191,103 @@ describe('writeShortcuts', () => {
     await expect(ledger.read(2)).rejects.toMatchObject({ code: 'bad-file' });
     await expect(ledger.record({ accountId: 1, appId: 1, game })).rejects.toMatchObject({ code: 'bad-file' });
     expect(await readFile(file, 'utf8')).toBe('{');
+  });
+});
+
+describe('adding to Steam', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'el-add-'));
+    for (const id of [1, 2]) await mkdir(join(dir, `userdata/${id}/config`), { recursive: true });
+    await mkdir(join(dir, 'config'));
+    await writeFile(join(dir, 'config/loginusers.vdf'), '"users"{"76561197960265729"{"timestamp" "9"} "76561197960265730"{"timestamp" "5"}}');
+    await writeFile(file(1), foreignFile());
+  });
+  afterEach(() => rm(dir, { recursive: true }));
+  const file = (id: number) => join(dir, `userdata/${id}/config/shortcuts.vdf`);
+  const game = { ref: { store: 'epic' as const, id: 'x' }, title: 'Game\nX', installed: true };
+  const launcher = '/apps/EveryLauncher.AppImage';
+  const text = (key: string, value: string): VdfNode => ({ type: 'string', key: raw(key), value: raw(value) });
+
+  /** Adds an entry the way Steam does: its own id, and the .desktop file unpacked. */
+  const steamAdds = async (shim: string, account = 1, appId = 3000000000) => {
+    const exec = /^Exec=("[^"]*") (.*)$/m.exec(await readFile(shim, 'utf8'))!;
+    const root = parseShortcuts(await readFile(file(account)).catch(() => EMPTY_SHORTCUTS));
+    entriesOf(root).push({ type: 'map', key: raw('2'), value: [{ type: 'uint32', key: raw('appid'), value: appId }, text('exe', exec[1]!), text('ShortcutPath', shim), text('LaunchOptions', exec[2]!)] });
+    await writeFile(file(account), serializeBinary(root));
+  };
+  const service = (running: boolean, onHelper: (shim: string) => unknown = () => {}) => {
+    const exec = vi.fn(async (_helper: string, [shim]: readonly string[]) => {
+      await onHelper(shim!);
+      return { code: 0, stdout: '' };
+    });
+    const ledger = new Ledger(join(dir, 'ledger.json'));
+    const options = { steamRoot: dir, shims: join(dir, 'shims'), backups: join(dir, 'backups'), launcher, running: async () => running, exec, timeoutMs: 600 };
+    return { steam: new SteamService(options, new ConfigStore(join(dir, 'cfg')), ledger), ledger, exec };
+  };
+  const inSteam = async (steam: SteamService) => (await steam.mark([game]))[0]!.inSteam ?? false;
+
+  it('asks a running Steam, then records the id Steam chose', async () => {
+    const { steam, ledger, exec } = service(true, (shim) => void setTimeout(() => void steamAdds(shim), 100));
+    expect(await inSteam(steam)).toBe(false);
+    await steam.add(game);
+    expect(await ledger.read(1)).toEqual([{ accountId: 1, appId: 3000000000, game: game.ref }]);
+    expect(await inSteam(steam)).toBe(true);
+    expect(await steam.preview([game])).toMatchObject({ total: 3, ours: 1, foreign: 2, wouldAdd: [] });
+    const shim = await readFile(join(dir, 'shims/epic-x.desktop'), 'utf8');
+    expect(shim).toContain(`Name=Game X\nExec="${launcher}" --run epic:x\nPath=/apps\n`);
+    const [backup] = await readdir(join(dir, 'backups/1'));
+    expect(await readFile(join(dir, 'backups/1', backup!))).toEqual(foreignFile());
+    await steam.add(game);
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+
+  it('never retries by itself, and finds a shortcut that arrived late', async () => {
+    const { steam, ledger, exec } = service(true);
+    await expect(steam.add(game)).rejects.toThrow('did not confirm');
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(await ledger.read(1)).toEqual([]);
+    await steamAdds(join(dir, 'shims/epic-x.desktop'));
+    await steam.add(game);
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(await ledger.read(1)).toHaveLength(1);
+  });
+
+  it('notices when Steam used another account', async () => {
+    const { steam, ledger } = service(true, (shim) => steamAdds(shim, 2));
+    await expect(steam.add(game)).rejects.toThrow('different account');
+    expect(await ledger.read(2)).toHaveLength(1);
+    expect(await inSteam(steam)).toBe(false);
+  });
+
+  it('edits the file itself only when Steam is closed, and can add again after removal', async () => {
+    const { steam, ledger, exec } = service(false);
+    await steam.add(game);
+    expect(exec).not.toHaveBeenCalled();
+    expect(bodies(await readFile(file(1))).slice(0, 2)).toEqual(bodies(foreignFile()));
+    const entry = entriesOf(parseShortcuts(await readFile(file(1))))[2]!;
+    const value = (key: string) => (findKey(entry.value, key) as { value: Buffer }).value.toString();
+    expect([value('exe'), value('StartDir'), value('LaunchOptions'), value('ShortcutPath')]).toEqual([`"${launcher}"`, '"/apps"', '--run epic:x', join(dir, 'shims/epic-x.desktop')]);
+    expect(await inSteam(steam)).toBe(true);
+    await writeFile(file(1), foreignFile());
+    expect(await inSteam(steam)).toBe(false);
+    const again = service(true, (shim) => steamAdds(shim));
+    await again.steam.add(game);
+    expect((await ledger.read(1)).map((r) => r.appId)).toEqual([3000000000]);
+  });
+
+  it('reads the game from the command line strictly', () => {
+    expect(parseRunArgument(['app'])).toBeNull();
+    expect(parseRunArgument(['app', '--run', 'epic:a:b'])).toEqual({ store: 'epic', id: 'a:b' });
+    for (const bad of [[], ['epic'], ['steam:1'], ['epic:--x'], ['epic:../x']]) expect(parseRunArgument(['app', '--run', ...bad])).toBeUndefined();
+  });
+
+  it('replaces a lock whose process id now belongs to another program', async () => {
+    const lock = join(dir, 'locks/a');
+    const release = await acquireLock(lock, 'busy');
+    await expect(acquireLock(lock, 'busy')).rejects.toThrow('busy');
+    await release();
+    await writeFile(lock, `${process.pid} 1`);
+    await (await acquireLock(lock, 'busy'))();
   });
 });

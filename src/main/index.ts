@@ -13,6 +13,7 @@ import { run } from './runtime/spawn';
 import { LEGENDARY, ToolManager, UMU } from './runtime/tools';
 import { Ledger } from './steam/shortcuts/ledger';
 import { SteamService } from './steam/shortcuts/service';
+import { parseRunArgument } from './steam/shortcuts/shim';
 import type { StoreAdapter, JobContext } from './stores/adapter';
 import { createEpicStore } from './stores/epic';
 import { EpicInstalls } from './stores/epic/installs';
@@ -25,7 +26,8 @@ import { createWindow, pageUrl } from './window';
 avoidDoubleTyping(process.env); // must run before Electron starts GTK
 
 const paths = resolvePaths(process.env);
-app.setPath('userData', paths.electron); // also scopes the single-instance lock
+const requested = parseRunArgument(process.argv); // a game started from its Steam shortcut
+app.setPath('userData', requested === null ? paths.electron : paths.electronRun); // also scopes the single-instance lock
 
 let window: BrowserWindow | null = null;
 
@@ -46,11 +48,11 @@ function createStores(): StoreAdapter[] {
   return [createEpicStore({ legendary, installs, proton, cacheFile: paths.epicLibrary, login }), ...others];
 }
 
-function createHandlers(): Handlers {
+function createHandlers(stores: StoreRegistry): Handlers {
   const config = new ConfigStore(paths.config);
   const storage = new Storage(paths.games);
-  const stores = new StoreRegistry(createStores());
-  const steam = new SteamService(paths.steamRoot, paths.shims, config, new Ledger(paths.ledger));
+  const launcher = process.env['APPIMAGE'] ?? (app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_APPIMAGE']);
+  const steam = new SteamService({ ...paths, launcher }, config, new Ledger(paths.ledger));
   const jobs = new JobManager((list) => {
     if (window && !window.isDestroyed()) window.webContents.send(JOBS_CHANGED, list);
   });
@@ -77,8 +79,8 @@ function createHandlers(): Handlers {
     'stores:signOut': (id) => stores.get(id).auth.signOut(),
     'stores:setup': (id) => setupJob('setup', id),
     'stores:repair': (id) => setupJob('repair', id),
-    'library:list': () => stores.library(false),
-    'library:refresh': () => stores.library(true),
+    'library:list': async () => steam.mark(await stores.library(false)),
+    'library:refresh': async () => steam.mark(await stores.library(true)),
     'library:get': (ref) => stores.game(ref),
     'games:locations': () => storage.list(),
     'games:installInfo': async (ref) => {
@@ -100,7 +102,12 @@ function createHandlers(): Handlers {
     'jobs:cancel': async (id) => jobs.cancel(id),
     'steam:accounts': () => steam.accounts(),
     'steam:selectAccount': (id) => steam.selectAccount(id),
-    'steam:previewShortcuts': async () => steam.preview((await stores.library(false)).filter((game) => game.installed)),
+    'steam:previewShortcuts': async () => steam.preview((await stores.library(false)).filter((game) => game.installed && !stores.get(game.ref.store).demo)),
+    'steam:addShortcut': async (ref) => {
+      const game = await stores.game(ref);
+      if (!game.installed || stores.get(ref.store).demo) throw new AppError('unavailable', 'Only installed games can be added to Steam.');
+      await steam.add(game);
+    },
     'settings:get': () => config.settings(),
     'settings:setArtworkKey': (key) => config.setArtworkKey(key),
     'app:info': async () => ({ version: app.getVersion() }),
@@ -108,19 +115,42 @@ function createHandlers(): Handlers {
   };
 }
 
-if (!app.requestSingleInstanceLock()) {
+function openWindow(stores: StoreRegistry, failure?: string): void {
+  registerIpc(
+    createHandlers(stores),
+    (event) => event.senderFrame !== null && event.senderFrame === window?.webContents.mainFrame && event.senderFrame.url.startsWith(pageUrl),
+  );
+  window = createWindow(failure);
+}
+
+/** Plays one game without showing our own window, unless something goes wrong. */
+async function runGame(ref: GameRef | undefined): Promise<void> {
+  const stores = new StoreRegistry(createStores());
+  const abort = new AbortController();
+  app.on('before-quit', () => abort.abort());
+  try {
+    if (!ref) throw new AppError('invalid-request', 'This Steam shortcut is not valid. Remove it and add the game again.');
+    await stores.get(ref.store).launch(ref, { signal: abort.signal, progress: () => {}, log: () => {} });
+  } catch (error) {
+    // Steam can start a shortcut twice in a row; the first one is already playing.
+    const running = error instanceof AppError && error.code === 'conflict';
+    if (!abort.signal.aborted && !running) {
+      await app.whenReady();
+      return openWindow(stores, error instanceof AppError ? error.message : 'Something went wrong.');
+    }
+  }
+  app.quit();
+}
+
+app.on('window-all-closed', () => app.quit());
+if (requested !== null) {
+  void runGame(requested);
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore();
     window?.focus();
   });
-  app.on('window-all-closed', () => app.quit());
-  void app.whenReady().then(() => {
-    registerIpc(
-      createHandlers(),
-      (event) => event.senderFrame !== null && event.senderFrame === window?.webContents.mainFrame && event.senderFrame.url.startsWith(pageUrl),
-    );
-    window = createWindow();
-  });
+  void app.whenReady().then(() => openWindow(new StoreRegistry(createStores())));
 }

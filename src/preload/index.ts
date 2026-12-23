@@ -41,6 +41,7 @@ const api: EveryLauncherApi = {
     accounts: call('steam:accounts'),
     selectAccount: call('steam:selectAccount'),
     previewShortcuts: call('steam:previewShortcuts'),
+    addShortcut: call('steam:addShortcut'),
   },
   settings: { get: call('settings:get'), setArtworkKey: call('settings:setArtworkKey') },
   app: { info: call('app:info'), quit: call('app:quit') },

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { AppError } from '../errors';
 import type { JobContext } from '../stores/adapter';
 import { atomicWrite } from './fs';
+import { acquireLock } from './lock';
 import type { Runner } from './spawn';
 
 /** Older versions lack fixes that current games and umu rely on. */
@@ -31,6 +32,16 @@ export class Proton {
 
   /** Resolves when the program has closed. */
   async launch(program: ProtonLaunch, ctx: JobContext): Promise<number> {
+    // The game may also have been started from its Steam shortcut, in another process.
+    const release = await acquireLock(join(this.paths.prefixes, program.store, `.${program.id}.lock`), 'This game is already running.');
+    try {
+      return await this.runProgram(program, ctx);
+    } finally {
+      await release();
+    }
+  }
+
+  private async runProgram(program: ProtonLaunch, ctx: JobContext): Promise<number> {
     const { store, id } = program;
     const [tool, proton] = await Promise.all([this.tool(), this.version()]);
     ctx.signal.throwIfAborted();

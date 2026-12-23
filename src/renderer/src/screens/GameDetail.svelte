@@ -8,12 +8,21 @@
   let { game, onclose }: { game: Game; onclose: () => void } = $props();
   let confirming = $state(false);
   let stopping = $state(false);
+  let adding = $state(false);
 
   const store = $derived(app.store(game.ref.store));
   const job = $derived(app.activeJob(game.ref));
   const primary = $derived(primaryAction(game));
   const removeLabel = $derived(store?.capabilities.uninstall === 'via-launcher' ? `Open ${store.clientName} to uninstall` : 'Uninstall');
 
+  async function addToSteam() {
+    if (adding) return;
+    adding = true;
+    const added = (await app.attempt(api.steam.addShortcut(game.ref).then((r) => (r.ok ? { ok: true as const, data: true } : r)))) ?? false;
+    await app.reload();
+    adding = false;
+    if (added) app.notify(`${game.title} is now in your Steam library`);
+  }
   async function discard() {
     await app.attempt(api.games.discard(game.ref));
     await app.reload();
@@ -24,6 +33,7 @@
   <p class="muted">
     {store?.name ?? game.ref.store} · {game.installed ? 'Installed' : game.partial ? 'Partly downloaded' : 'Not installed'}
     {#if game.sizeBytes}· {formatSize(game.sizeBytes)}{/if}
+    {#if game.inSteam}· In Steam{/if}
     {#if store?.demo}· Demo data{/if}
   </p>
   {#if job?.kind === 'launch'}
@@ -35,6 +45,7 @@
   {:else}
     <div class="row">
       {#if primary}<Button variant="primary" data-autofocus onclick={primary.run}>{primary.label}</Button>{/if}
+      {#if game.installed && !game.inSteam && store && !store.demo}<Button onclick={addToSteam}>{adding ? 'Adding to Steam' : 'Add to Steam'}</Button>{/if}
       {#if game.installed}<Button onclick={() => (confirming = true)}>{removeLabel}</Button>{/if}
       {#if game.partial}<Button onclick={discard}>Delete partial download</Button>{/if}
       {#if !primary}<Button onclick={onclose}>Back to library</Button>{/if}
@@ -54,7 +65,7 @@
 
 {#if confirming}
   <Dialog title={`Uninstall ${game.title}?`} onclose={() => (confirming = false)}>
-    <p>Its game files will be removed from this device.</p>
+    <p>Its game files will be removed from this device.{#if game.inSteam} Its Steam shortcut stays until you remove it in Steam.{/if}</p>
     <div class="row">
       <Button data-autofocus onclick={() => (confirming = false)}>Cancel</Button>
       <Button variant="danger" onclick={() => { confirming = false; void app.attempt(api.games.uninstall(game.ref)); }}>{removeLabel}</Button>

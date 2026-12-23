@@ -190,6 +190,7 @@ describe('installing', () => {
         PROTONPATH: join(dir, 'steam/compatibilitytools.d/GE-Proton10-25'), STEAM_COMPAT_INSTALL_PATH: folder(),
       });
       expect(open).toBe(true);
+      await expect(store.launch(ref, context().ctx)).rejects.toMatchObject({ code: 'conflict' });
       await writeFile(join(folder(), 'quit'), '');
       expect(await playing).toEqual({ exitCode: 0 });
       const log = await readFile(join(dir, 'logs/epic-abc.log'), 'utf8');

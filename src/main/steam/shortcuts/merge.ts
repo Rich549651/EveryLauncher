@@ -13,6 +13,8 @@ export interface ShortcutSpec {
   exe: string;
   startDir: string;
   launchOptions: string;
+  /** The `.desktop` file it came from, as Steam records it. */
+  shortcutPath?: string;
 }
 
 export interface ShortcutChanges {
@@ -54,6 +56,12 @@ export function entriesOf(root: readonly VdfNode[]): Entry[] {
 export function appIdOf(entry: Entry): number | null {
   const node = findKey(entry.value, 'appid');
   return node?.type === 'uint32' ? node.value : null;
+}
+
+/** The `.desktop` file a shortcut was made from. */
+export function shimOf(entry: Entry): string | null {
+  const node = findKey(entry.value, 'ShortcutPath');
+  return node?.type === 'string' ? normalize(node.value.toString('utf8').replace(/^"([^"]*)".*$/s, '$1')) : null;
 }
 
 /**
@@ -148,7 +156,7 @@ function newEntry(appId: number, spec: ShortcutSpec): Entry {
     key: Buffer.alloc(0),
     value: [
       int('appid', appId), text('appname', spec.name), text('exe', quote(spec.exe)),
-      text('StartDir', quote(spec.startDir)), text('icon'), text('ShortcutPath'),
+      text('StartDir', quote(spec.startDir)), text('icon'), text('ShortcutPath', spec.shortcutPath),
       text('LaunchOptions', spec.launchOptions), int('IsHidden'), int('AllowDesktopConfig', 1),
       int('AllowOverlay', 1), int('OpenVR'), int('Devkit'), text('DevkitGameID'),
       int('DevkitOverrideAppID'), int('LastPlayTime'), text('FlatpakAppID'), text('sortas'),
