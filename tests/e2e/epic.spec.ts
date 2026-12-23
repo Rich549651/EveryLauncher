@@ -1,17 +1,20 @@
 import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const HEADLESS = ['--ozone-platform=headless', '--ozone-override-screen-size=1280,800'];
+// A real 8x8 picture, so the app has something to decode and crop.
+const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mMwmHAAK2IYWhIAXvNgASzR+iMAAAAASUVORK5CYII=', 'base64');
 const good = 'a'.repeat(32);
 const test = base.extend<{ code: string; epic: { app: ElectronApplication; page: Page; root: string; env: Record<string, string> } }>({
   code: [good, { option: true }],
   epic: async ({ code }, use) => {
     const root = await mkdtemp(join(tmpdir(), 'el-epic-'));
     const server = createServer((request, response) => {
+      if (request.url?.includes('.png')) return response.setHeader('content-type', 'image/png').end(picture);
       if (request.url === '/redirect') return response.setHeader('content-type', 'application/json').end(JSON.stringify({ authorizationCode: code }));
       response.setHeader('content-type', 'text/html').end('<title>Fake Epic</title><input autofocus><a href="/redirect">Log in</a>');
     });
@@ -60,6 +63,8 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.keyboard.press('q');
   await expect(page.locator('[data-game]')).toHaveCount(2);
+  await expect.poll(() => page.locator('[data-game="epic:abc"] img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(8);
+  await page.screenshot({ path: 'test-results/shots/epic-covers.png' });
   await page.keyboard.press('Enter');
   const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
   await expect(button('Install')).toBeFocused();
@@ -94,7 +99,10 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await expect(button('Add to Steam')).toBeFocused();
   await page.screenshot({ path: 'test-results/shots/epic-add.png' });
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('status')).toContainText('now in your Steam library');
+  await expect(page.getByRole('status')).toContainText('now in your Steam library: artwork saved');
+  const grid = join(root, 'steam/userdata/1/config/grid');
+  expect((await readdir(grid)).map((f) => f.replace(/^\d+/, '')).sort()).toEqual(['.jpg', '_hero.jpg', 'p.jpg']);
+  await expect(button('Update Steam artwork')).toBeVisible();
   await expect(button('Add to Steam')).toHaveCount(0);
   await expect(page.getByText('· In Steam')).toBeVisible();
   expect((await readFile(join(root, 'steam/userdata/1/config/shortcuts.vdf'))).toString('latin1')).toContain('--run epic:abc');

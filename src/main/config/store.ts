@@ -21,7 +21,12 @@ export class ConfigStore {
   }
 
   async settings(): Promise<Settings> {
-    return { hasArtworkKey: (await this.load('secrets.json', secretsSchema)).steamGridDbKey !== '' };
+    return { hasArtworkKey: (await this.artworkKey()) !== '' };
+  }
+
+  /** Stays in the main process. */
+  async artworkKey(): Promise<string> {
+    return (await this.load('secrets.json', secretsSchema)).steamGridDbKey;
   }
 
   async setArtworkKey(steamGridDbKey: string): Promise<Settings> {

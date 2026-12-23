@@ -117,11 +117,11 @@ describe('installing', () => {
     const { ctx, seen } = context();
     await store.install(ref, options(), ctx);
     expect([seen[0], seen.at(-1)]).toEqual([0, 1]);
-    expect(await game(store)).toEqual({ ref, title: 'Apple Test', installed: true, sizeBytes: 3 * 1024 ** 2 });
+    expect(await game(store)).toEqual({ ref, title: 'Apple Test', cover: true, installed: true, sizeBytes: 3 * 1024 ** 2 });
     expect(await store.scanInstalled()).toHaveLength(1);
     await expect(store.discard!(ref)).rejects.toMatchObject({ code: 'not-found' });
     await store.uninstall(ref, ctx);
-    expect(await game(store)).toEqual({ ref, title: 'Apple Test', installed: false });
+    expect(await game(store)).toEqual({ ref, title: 'Apple Test', cover: true, installed: false });
     expect(await readdir(join(dir, 'games/Epic'))).toEqual([]);
   });
 

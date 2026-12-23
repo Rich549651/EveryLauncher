@@ -15,6 +15,8 @@ export interface Game {
   sizeBytes?: number;
   /** Has a shortcut in the selected Steam account. */
   inSteam?: boolean;
+  /** A picture is available at `cover://art/<store>/<id>`. */
+  cover?: boolean;
 }
 
 export interface StoreCapabilities {
@@ -97,6 +99,13 @@ export interface ShortcutPreview {
   foreign: number;
   /** Titles that would be added. Nothing is written. */
   wouldAdd: string[];
+}
+
+export interface ArtworkResult {
+  saved: number;
+  /** Pictures left alone because someone else chose them. */
+  kept: number;
+  keyRejected: boolean;
 }
 
 export interface Settings {

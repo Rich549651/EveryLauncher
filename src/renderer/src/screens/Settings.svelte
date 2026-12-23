@@ -82,6 +82,7 @@
 
   <section class="panel stack">
     <h2>Artwork</h2>
+    <p class="muted">Games you add to Steam get artwork from their store. With a free SteamGridDB key, they get more pictures, such as logos.</p>
     <p class="muted">SteamGridDB key: {settings?.hasArtworkKey ? 'saved' : 'not set'}</p>
     <TextField label="New SteamGridDB API key" bind:value={key} secret />
     <div class="row">

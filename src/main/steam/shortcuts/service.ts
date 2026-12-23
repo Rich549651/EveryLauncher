@@ -60,6 +60,13 @@ export class SteamService {
     }
   }
 
+  /** The shortcut for this game in the selected account. */
+  async find(ref: GameRef): Promise<{ accountId: number; appId: number } | null> {
+    const accountId = await this.selected();
+    const appId = (await this.shims(accountId)).get(shimPath(this.options.shims, ref));
+    return appId === undefined ? null : { accountId, appId };
+  }
+
   async add(game: Game): Promise<void> {
     if (this.adding) throw new AppError('conflict', 'Another game is being added to Steam.', true);
     this.adding = true;

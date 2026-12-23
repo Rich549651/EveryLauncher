@@ -1,6 +1,9 @@
-import { app, type BrowserWindow } from 'electron';
+import { app, nativeImage, protocol, type BrowserWindow } from 'electron';
 import type { GameRef, JobKind, StoreId, StoreState } from '../shared/domain';
 import { JOBS_CHANGED } from '../shared/ipc';
+import { Covers } from './artwork/covers';
+import { downloadImage, onDomain, type ImageFile } from './artwork/images';
+import { SteamGridDb } from './artwork/steamgriddb';
 import { ConfigStore } from './config/store';
 import { AppError } from './errors';
 import { registerIpc, type Handlers } from './ipc/register';
@@ -11,6 +14,7 @@ import { Proton } from './runtime/proton';
 import { Storage } from './runtime/storage';
 import { run } from './runtime/spawn';
 import { LEGENDARY, ToolManager, UMU } from './runtime/tools';
+import { SteamArtwork } from './steam/artwork';
 import { Ledger } from './steam/shortcuts/ledger';
 import { SteamService } from './steam/shortcuts/service';
 import { parseRunArgument } from './steam/shortcuts/shim';
@@ -29,7 +33,24 @@ const paths = resolvePaths(process.env);
 const requested = parseRunArgument(process.argv); // a game started from its Steam shortcut
 app.setPath('userData', requested === null ? paths.electron : paths.electronRun); // also scopes the single-instance lock
 
+protocol.registerSchemesAsPrivileged([{ scheme: 'cover', privileges: { standard: true, secure: true } }]);
+
 let window: BrowserWindow | null = null;
+
+function downloadStoreImage(url: string): Promise<ImageFile> {
+  const test = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
+  return downloadImage(url, (target) => target.origin === test || onDomain('epicgames.com')(target));
+}
+
+function crop({ data }: ImageFile, width: number, height: number): Buffer {
+  const image = nativeImage.createFromBuffer(data);
+  if (image.isEmpty()) throw new Error('Not a usable image');
+  const size = image.getSize();
+  const scale = Math.min(size.width / width, size.height / height);
+  const [w, h] = [Math.round(width * scale), Math.round(height * scale)];
+  const part = image.crop({ x: Math.floor((size.width - w) / 2), y: Math.floor((size.height - h) / 2), width: w, height: h });
+  return part.resize({ width, height, quality: 'best' }).toJPEG(90);
+}
 
 /** EA and Ubisoft are still demo stores. EVERYLAUNCHER_DEMO_STATE makes Epic one too, for tests. */
 function createStores(): StoreAdapter[] {
@@ -53,6 +74,16 @@ function createHandlers(stores: StoreRegistry): Handlers {
   const storage = new Storage(paths.games);
   const launcher = process.env['APPIMAGE'] ?? (app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_APPIMAGE']);
   const steam = new SteamService({ ...paths, launcher }, config, new Ledger(paths.ledger));
+  const artwork = new SteamArtwork(paths.steamRoot, paths.artworkRecords, { download: downloadStoreImage, crop });
+  const covers = new Covers(
+    paths.covers,
+    async (ref) => {
+      const url = (await stores.get(ref.store).artwork?.(ref))?.tall;
+      return url && `${url}?w=360&h=480&resize=1`; // twice the size of a card
+    },
+    downloadStoreImage,
+  );
+  protocol.handle('cover', ({ url }) => covers.respond(url));
   const jobs = new JobManager((list) => {
     if (window && !window.isDestroyed()) window.webContents.send(JOBS_CHANGED, list);
   });
@@ -76,7 +107,10 @@ function createHandlers(stores: StoreRegistry): Handlers {
     'stores:beginAuth': (id) => stores.get(id).auth.begin(),
     'stores:completeAuth': ({ store, code }) => stores.get(store).auth.complete({ code }),
     'stores:cancelAuth': async (id) => stores.get(id).auth.cancel?.(),
-    'stores:signOut': (id) => stores.get(id).auth.signOut(),
+    'stores:signOut': async (id) => {
+      await stores.get(id).auth.signOut();
+      await covers.clear(id);
+    },
     'stores:setup': (id) => setupJob('setup', id),
     'stores:repair': (id) => setupJob('repair', id),
     'library:list': async () => steam.mark(await stores.library(false)),
@@ -107,6 +141,12 @@ function createHandlers(stores: StoreRegistry): Handlers {
       const game = await stores.game(ref);
       if (!game.installed || stores.get(ref.store).demo) throw new AppError('unavailable', 'Only installed games can be added to Steam.');
       await steam.add(game);
+    },
+    'steam:applyArtwork': async (ref) => {
+      const [game, shortcut, key] = await Promise.all([stores.game(ref), steam.find(ref), config.artworkKey()]);
+      if (!shortcut) throw new AppError('not-found', 'Add this game to Steam first.');
+      const urls = (await stores.get(ref.store).artwork?.(ref)) ?? {};
+      return artwork.apply({ ...shortcut, title: game.title, urls }, key ? new SteamGridDb(key) : null);
     },
     'settings:get': () => config.settings(),
     'settings:setArtworkKey': (key) => config.setArtworkKey(key),

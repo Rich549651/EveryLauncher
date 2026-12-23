@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type {
-  AppInfo, AuthStep, Game, InstallInfo, Job, Result, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
+  AppInfo, ArtworkResult, AuthStep, Game, InstallInfo, Job, Result, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
   StoreStatus,
 } from './domain';
 import { STORE_IDS } from './domain';
@@ -36,6 +36,7 @@ export const requests = {
   'steam:selectAccount': z.int().positive().max(0xffffffff),
   'steam:previewShortcuts': none,
   'steam:addShortcut': gameRefSchema,
+  'steam:applyArtwork': gameRefSchema,
   'settings:get': none,
   'settings:setArtworkKey': z.string().trim().max(256),
   'app:info': none,
@@ -69,6 +70,7 @@ export interface Responses {
   'steam:selectAccount': SteamAccounts;
   'steam:previewShortcuts': ShortcutPreview;
   'steam:addShortcut': void;
+  'steam:applyArtwork': ArtworkResult;
   'settings:get': Settings;
   'settings:setArtworkKey': Settings;
   'app:info': AppInfo;
@@ -113,6 +115,7 @@ export interface EveryLauncherApi {
     selectAccount: Call<'steam:selectAccount'>;
     previewShortcuts: Call<'steam:previewShortcuts'>;
     addShortcut: Call<'steam:addShortcut'>;
+    applyArtwork: Call<'steam:applyArtwork'>;
   };
   /** The artwork key is write-only: the renderer only learns whether one is set. */
   settings: { get: Call<'settings:get'>; setArtworkKey: Call<'settings:setArtworkKey'> };

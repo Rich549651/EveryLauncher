@@ -9,7 +9,12 @@ import type { JobContext } from '../adapter';
 
 const TIMEOUT = 180_000;
 
-const gameSchema = z.object({ app_name: z.string(), app_title: z.string() });
+const gameSchema = z.object({
+  app_name: z.string(),
+  app_title: z.string(),
+  // Artwork is optional, so anything unexpected there must not hide the game.
+  metadata: z.object({ keyImages: z.array(z.object({ type: z.string(), url: z.string() })).catch([]) }).catch({ keyImages: [] }),
+});
 export type LegendaryGame = z.infer<typeof gameSchema>;
 const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number(), can_run_offline: z.boolean().optional() }));
 export type InstalledRecords = z.infer<typeof installedSchema>;

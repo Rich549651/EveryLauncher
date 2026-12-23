@@ -1,3 +1,4 @@
+import type { ArtworkUrls } from '../artwork/images';
 import type { AuthStep, Game, GameRef, InstallInfo, StoreCapabilities, StoreId, StoreStatus } from '../../shared/domain';
 
 export interface JobContext {
@@ -37,6 +38,8 @@ export interface StoreAdapter {
   };
   getLibrary(options: { refresh: boolean }): Promise<Game[]>;
   scanInstalled(): Promise<InstalledGame[]>;
+  /** From saved data only, so it is quick and works offline. */
+  artwork?(ref: GameRef): Promise<ArtworkUrls>;
   /** Sizes for the install prompt. Only for stores with managed installs. */
   installInfo?(ref: GameRef): Promise<InstallInfo>;
   install(ref: GameRef, options: InstallOptions, ctx: JobContext): Promise<void>;

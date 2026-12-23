@@ -10,7 +10,7 @@ import type { InstalledGame, StoreAdapter } from '../adapter';
 import type { EpicInstalls } from './installs';
 import type { Legendary } from './legendary';
 
-const cacheSchema = z.array(z.object({ id: z.string(), title: z.string() }));
+const cacheSchema = z.array(z.object({ id: z.string(), title: z.string(), tall: z.string().optional(), wide: z.string().optional() }));
 type Cache = z.infer<typeof cacheSchema>;
 
 export interface EpicOptions {
@@ -36,17 +36,21 @@ export function createEpicStore({ legendary, installs, proton, cacheFile, login 
   const fetchList = (): Promise<Cache> =>
     (fetching ??= (async () => {
       const games = (await legendary.list())
-        .map(({ app_name: id, app_title: title }) => ({ id, title: title.trim() || id }))
+        .map(({ app_name: id, app_title: title, metadata }) => {
+          const image = (type: string) => metadata.keyImages.find((i) => i.type === type)?.url;
+          return { id, title: title.trim() || id, tall: image('DieselGameBoxTall'), wide: image('DieselGameBox') };
+        })
         .filter(({ id }) => gameRefSchema.safeParse({ store: 'epic', id }).success);
       if (await legendary.isSignedIn()) await atomicWrite(cacheFile, JSON.stringify(games));
       return games;
     })().finally(() => (fetching = undefined)));
   const describe = async (games: Cache): Promise<Game[]> => {
     const [installed, partials] = await Promise.all([legendary.installed(), installs.partials()]);
-    return games.map(({ id, title }) => ({
+    return games.map(({ id, title, tall }) => ({
       ref: { store: 'epic', id },
       title,
       installed: id in installed,
+      ...(tall && { cover: true }),
       ...(installed[id] && { sizeBytes: installed[id].install_size }),
       ...(id in partials && !(id in installed) && { partial: true }),
     }));
@@ -91,6 +95,10 @@ export function createEpicStore({ legendary, installs, proton, cacheFile, login 
       return describe(games ?? []);
     },
     scanInstalled: async () => (await describe((await readCache()) ?? [])).filter((game): game is InstalledGame => game.installed),
+    artwork: async ({ id }) => {
+      const { tall, wide } = (await readCache())?.find((game) => game.id === id) ?? {};
+      return { ...(tall && { tall }), ...(wide && { wide }) };
+    },
     installInfo: (ref) => legendary.installInfo(ref.id),
     install: async (ref, { directory }, ctx) => {
       const game = (await readCache())?.find(({ id }) => id === ref.id);

@@ -9,6 +9,7 @@
   let confirming = $state(false);
   let stopping = $state(false);
   let adding = $state(false);
+  let updating = $state(false);
 
   const store = $derived(app.store(game.ref.store));
   const job = $derived(app.activeJob(game.ref));
@@ -21,7 +22,18 @@
     const added = (await app.attempt(api.steam.addShortcut(game.ref).then((r) => (r.ok ? { ok: true as const, data: true } : r)))) ?? false;
     await app.reload();
     adding = false;
-    if (added) app.notify(`${game.title} is now in your Steam library`);
+    if (added) await updateArtwork(`${game.title} is now in your Steam library`);
+  }
+  async function updateArtwork(done = '') {
+    if (updating) return;
+    updating = true;
+    if (done) app.notify(done);
+    const result = await app.attempt(api.steam.applyArtwork(game.ref));
+    updating = false;
+    if (!result) return;
+    const { saved, kept, keyRejected } = result;
+    const text = saved > 0 ? 'artwork saved' : kept > 0 ? 'your own artwork was kept' : 'no artwork was found';
+    app.notify(`${done || game.title}: ${text}${keyRejected ? '. SteamGridDB did not accept your key' : ''}`);
   }
   async function discard() {
     await app.attempt(api.games.discard(game.ref));
@@ -46,6 +58,7 @@
     <div class="row">
       {#if primary}<Button variant="primary" data-autofocus onclick={primary.run}>{primary.label}</Button>{/if}
       {#if game.installed && !game.inSteam && store && !store.demo}<Button onclick={addToSteam}>{adding ? 'Adding to Steam' : 'Add to Steam'}</Button>{/if}
+      {#if game.installed && game.inSteam}<Button onclick={() => updateArtwork()}>{updating ? 'Updating artwork' : 'Update Steam artwork'}</Button>{/if}
       {#if game.installed}<Button onclick={() => (confirming = true)}>{removeLabel}</Button>{/if}
       {#if game.partial}<Button onclick={discard}>Delete partial download</Button>{/if}
       {#if !primary}<Button onclick={onclose}>Back to library</Button>{/if}

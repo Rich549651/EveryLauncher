@@ -236,7 +236,8 @@ test('gamepad drives the interface', async ({ launched: { page } }) => {
     navigator.getGamepads = () => [pad as unknown as Gamepad, null];
     document.hasFocus = () => true;
     Object.assign(window, { tap: async (i: number) => {
-      const wait = () => new Promise((r) => setTimeout(r, 60));
+      // Counted in frames, because the app reads the controller once per frame and frames can be late.
+      const wait = async () => { for (let n = 0; n < 4; n++) await new Promise(requestAnimationFrame); };
       await wait(); down.add(i); await wait(); down.delete(i); await wait();
     } });
   });

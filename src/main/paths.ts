@@ -16,6 +16,8 @@ export function resolvePaths(env: NodeJS.ProcessEnv, home = homedir()) {
     games: env['EVERYLAUNCHER_GAMES_DIR'] ?? join(home, 'Games/EveryLauncher'),
     prefixes: join(data, 'prefixes'),
     logs: join(data, 'logs'),
+    covers: join(data, 'cache/covers'),
+    artworkRecords: join(data, 'state/artwork.json'),
     backups: join(data, 'backups'),
     shims: join(data, 'shims'),
     electron: join(data, 'electron'),

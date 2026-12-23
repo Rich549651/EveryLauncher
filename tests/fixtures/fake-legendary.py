@@ -19,7 +19,8 @@ elif args == ['auth', '--delete']:
     if os.path.exists(user): os.remove(user)
 elif args[0] == 'list':
     if not os.path.exists(user) or os.path.exists(os.path.join(config, 'offline')): sys.exit(1)
-    print(json.dumps([{'app_name': 'Zed1', 'app_title': 'Zebra Test ', 'metadata': {}}, {'app_name': 'abc', 'app_title': 'Apple Test'},
+    print(json.dumps([{'app_name': 'Zed1', 'app_title': 'Zebra Test ', 'metadata': {}}, {'app_name': 'abc', 'app_title': 'Apple Test', 'metadata': {'keyImages': [
+                          {'type': t, 'url': os.environ.get('EVERYLAUNCHER_TEST_LOGIN', 'https://cdn1.epicgames.com') + '/' + t + '.png'} for t in ('DieselGameBoxTall', 'DieselGameBox')]}},
                       {'app_name': '--bad', 'app_title': 'Unsafe id'}]))
 elif args[0] == 'info':
     print(json.dumps({'manifest': {'disk_size': 3 * 1024 ** 2, 'download_size': 1024 ** 2}}))
