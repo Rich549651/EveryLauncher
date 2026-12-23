@@ -45,6 +45,7 @@
   <p class="muted">
     {store?.name ?? game.ref.store} · {game.installed ? 'Installed' : game.partial ? 'Partly downloaded' : 'Not installed'}
     {#if game.sizeBytes}· {formatSize(game.sizeBytes)}{/if}
+    {#if game.update === 'available'}· Update available{/if}
     {#if game.inSteam}· In Steam{/if}
     {#if store?.demo}· Demo data{/if}
   </p>
@@ -55,8 +56,10 @@
     <Progress value={job.progress} label={KIND[job.kind]} />
     <div class="row"><Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>Cancel {KIND[job.kind].toLowerCase()}</Button></div>
   {:else}
+    {#if game.update === 'unfinished'}<p>An update was interrupted. Finish it to play this game again.</p>{/if}
     <div class="row">
       {#if primary}<Button variant="primary" data-autofocus onclick={primary.run}>{primary.label}</Button>{/if}
+      {#if game.update === 'available'}<Button onclick={() => app.attempt(api.games.update(game.ref))}>Update</Button>{/if}
       {#if game.installed && !game.inSteam && store && !store.demo}<Button onclick={addToSteam}>{adding ? 'Adding to Steam' : 'Add to Steam'}</Button>{/if}
       {#if game.installed && game.inSteam}<Button onclick={() => updateArtwork()}>{updating ? 'Updating artwork' : 'Update Steam artwork'}</Button>{/if}
       {#if game.installed}<Button onclick={() => (confirming = true)}>{removeLabel}</Button>{/if}

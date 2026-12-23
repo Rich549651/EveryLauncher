@@ -129,6 +129,28 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   exited.process().kill('SIGTERM');
   await expect.poll(() => readFile(join(game, 'stopped')).then(() => true, () => false)).toBe(true);
 
+  // A newer version appears the next time the library is refreshed.
+  await writeFile(join(root, 'data/epic/latest'), '2');
+  await page.evaluate(() => window.everylauncher.library.refresh());
+  // The page shows it after the next activity, such as playing once.
+  await rm(join(game, 'launched.json'));
+  await button('Play').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => readFile(join(game, 'launched.json')).then(() => true, () => false)).toBe(true);
+  await writeFile(join(game, 'quit'), '');
+  await expect(page.getByText('· Update available')).toBeVisible();
+  await button('Update').focus();
+  await page.keyboard.press('Enter');
+  await expect(button('Cancel update')).toBeFocused();
+  await expect(page.getByRole('progressbar')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('An update was interrupted.')).toBeVisible();
+  await shot(page, 'epic-update');
+  await button('Finish update').focus();
+  await page.keyboard.press('Enter');
+  await expect(button('Play')).toBeVisible({ timeout: 10_000 });
+  await expect(button('Update')).toHaveCount(0);
+
   await button('Uninstall').focus();
   await expect(button('Uninstall')).toBeFocused();
   await page.keyboard.press('Enter');

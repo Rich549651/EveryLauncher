@@ -4,10 +4,14 @@ import { z } from 'zod';
 import { AppError } from '../../errors';
 import { atomicWrite, readIfExists } from '../../runtime/fs';
 import type { JobContext } from '../adapter';
-import type { Legendary } from './legendary';
+import type { InstalledRecords, Legendary } from './legendary';
 
 const FOLDER = 'Epic';
-const partialsSchema = z.record(z.string(), z.object({ path: z.string() }));
+const partialsSchema = z.record(z.string(), z.object({
+  path: z.string(),
+  /** Set for an unfinished update: the version that was installed when it started. */
+  from: z.string().optional(),
+}));
 type Partials = z.infer<typeof partialsSchema>;
 
 const exists = (path: string) => stat(path).then(() => true, () => false);
@@ -35,20 +39,30 @@ export class EpicInstalls {
       const path = (await this.resumePath(id)) ?? (await this.newPath(id, title, directory));
       await mkdir(dirname(path), { recursive: true });
       // Recorded before anything is written, so every folder we create can be found again.
-      await this.savePartial(id, path);
+      await this.savePartial(id, { path });
       await this.legendary.install(id, dirname(path), basename(path), ctx);
+      await this.savePartial(id, null);
+    });
+  }
+
+  /** Updates a game, or finishes an update that was interrupted. */
+  update(id: string, ctx: JobContext): Promise<void> {
+    return this.exclusive(async () => {
+      const game = await this.connected(id);
+      const from = (await this.partials())[id]?.from ?? game.version;
+      // Until this is cleared the game may be a mix of two versions, so it cannot be played.
+      await this.savePartial(id, { path: game.install_path, from });
+      // A different version is on record although we never saw the update finish: its downloader crashed.
+      await this.legendary.update(id, game.version !== from, ctx);
       await this.savePartial(id, null);
     });
   }
 
   uninstall(id: string): Promise<void> {
     return this.exclusive(async () => {
-      const game = (await this.legendary.installed())[id];
-      if (!game) throw new AppError('not-found', 'That game is not installed.');
-      if (!(await exists(dirname(game.install_path)))) {
-        throw new AppError('unavailable', 'The drive with this game is not connected.', true);
-      }
+      await this.connected(id);
       await this.legendary.uninstall(id);
+      await this.savePartial(id, null);
     });
   }
 
@@ -65,6 +79,13 @@ export class EpicInstalls {
       await this.legendary.forgetDownload(id);
       await this.savePartial(id, null);
     });
+  }
+
+  private async connected(id: string): Promise<InstalledRecords[string]> {
+    const game = (await this.legendary.installed())[id];
+    if (!game) throw new AppError('not-found', 'That game is not installed.');
+    if (await exists(dirname(game.install_path))) return game;
+    throw new AppError('unavailable', 'The drive with this game is not connected.', true);
   }
 
   private async resumePath(id: string): Promise<string | null> {
@@ -85,9 +106,9 @@ export class EpicInstalls {
     throw new AppError('conflict', `A folder for ${title} already exists there.`);
   }
 
-  private async savePartial(id: string, path: string | null): Promise<void> {
+  private async savePartial(id: string, partial: Partials[string] | null): Promise<void> {
     const partials = await this.partials();
-    if (path) partials[id] = { path };
+    if (partial) partials[id] = partial;
     else delete partials[id];
     await atomicWrite(this.partialsFile, JSON.stringify(partials));
   }

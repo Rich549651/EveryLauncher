@@ -32,10 +32,19 @@ export class Proton {
 
   /** Resolves when the program has closed. */
   async launch(program: ProtonLaunch, ctx: JobContext): Promise<number> {
-    // The game may also have been started from its Steam shortcut, in another process.
-    const release = await acquireLock(join(this.paths.prefixes, program.store, `.${program.id}.lock`), 'This game is already running.');
+    return this.locked(program.store, program.id, 'This game is already running.', () => this.runProgram(program, ctx));
+  }
+
+  /** For changing a game's files: refuses while it runs, and keeps it from starting meanwhile. */
+  whileClosed<T>(store: string, id: string, work: () => Promise<T>): Promise<T> {
+    return this.locked(store, id, 'Close the game first.', work);
+  }
+
+  /** The game may also have been started from its Steam shortcut, in another process. */
+  private async locked<T>(store: string, id: string, busy: string, work: () => Promise<T>): Promise<T> {
+    const release = await acquireLock(join(this.paths.prefixes, store, `.${id}.lock`), busy);
     try {
-      return await this.runProgram(program, ctx);
+      return await work();
     } finally {
       await release();
     }

@@ -12,11 +12,12 @@ const TIMEOUT = 180_000;
 const gameSchema = z.object({
   app_name: z.string(),
   app_title: z.string(),
+  asset_infos: z.object({ Windows: z.object({ build_version: z.string() }).optional() }).catch({}),
   // Artwork is optional, so anything unexpected there must not hide the game.
   metadata: z.object({ keyImages: z.array(z.object({ type: z.string(), url: z.string() })).catch([]) }).catch({ keyImages: [] }),
 });
 export type LegendaryGame = z.infer<typeof gameSchema>;
-const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number(), can_run_offline: z.boolean().optional() }));
+const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number(), version: z.string(), can_run_offline: z.boolean().optional() }));
 export type InstalledRecords = z.infer<typeof installedSchema>;
 const infoSchema = z.object({ manifest: z.object({ disk_size: z.number(), download_size: z.number() }) });
 
@@ -101,28 +102,45 @@ export class Legendary {
   }
 
   async install(id: string, basePath: string, folder: string, ctx: JobContext): Promise<void> {
-    let finished = false;
-    const { stdout } = await this.exec(
-      ['-y', 'install', id, '--platform', 'Windows', '--base-path', basePath, '--game-folder', folder, '--skip-sdl', '--skip-dlcs'],
-      {
-        signal: ctx.signal,
-        graceful: true,
-        onLine: (line) => {
-          const percent = /= Progress: ([\d.]+)%/.exec(line)?.[1];
-          if (percent) ctx.progress(Number(percent) / 100);
-          if (/All done! Download manager quitting|Download size is 0/.test(line)) finished = true;
-        },
-      },
-    );
+    const args = ['install', id, '--platform', 'Windows', '--base-path', basePath, '--game-folder', folder];
+    const { finished, failure } = await this.download(args, ctx);
     const registered = id in (await this.installed());
     if (finished && registered) return; // even if cancelled at the last moment
     // If its downloader crashes, legendary still marks the game as installed. Undo that, keeping the files.
     if (registered) await this.exec(['-y', 'uninstall', id, '--keep-files']);
     ctx.signal.throwIfAborted();
-    if (/Not enough available disk space/.test(stdout)) throw new AppError('unavailable', 'There is not enough free space.', true);
-    if (/via Uplay/.test(stdout)) throw new AppError('unavailable', 'This game needs Ubisoft Connect, which is not supported yet.');
-    if (!(await this.isSignedIn())) throw new AppError('unavailable', 'Your Epic sign-in has expired. Sign in again.');
-    throw new AppError('unavailable', 'The download did not finish. Resume it to continue.', true);
+    throw await failure();
+  }
+
+  /**
+   * Updates in place. After a failure the game can have a mix of old and new files.
+   * `repair` checks every file, for when legendary's own record cannot be trusted.
+   */
+  async update(id: string, repair: boolean, ctx: JobContext): Promise<void> {
+    const { finished, failure } = await this.download(repair ? ['repair', id] : ['update', id, '--update-only'], ctx);
+    if (finished) return;
+    ctx.signal.throwIfAborted();
+    throw await failure();
+  }
+
+  private async download(args: readonly string[], ctx: JobContext): Promise<{ finished: boolean; failure: () => Promise<AppError> }> {
+    let finished = false;
+    const { stdout } = await this.exec(['-y', ...args, '--skip-sdl', '--skip-dlcs'], {
+      signal: ctx.signal,
+      graceful: true,
+      onLine: (line) => {
+        const percent = /= Progress: ([\d.]+)%/.exec(line)?.[1];
+        if (percent) ctx.progress(Number(percent) / 100);
+        if (/All done! Download manager quitting|Download size is 0/.test(line)) finished = true;
+      },
+    });
+    const failure = async () => {
+      if (/Not enough available disk space/.test(stdout)) return new AppError('unavailable', 'There is not enough free space.', true);
+      if (/via Uplay/.test(stdout)) return new AppError('unavailable', 'This game needs Ubisoft Connect, which is not supported yet.');
+      if (!(await this.isSignedIn())) return new AppError('unavailable', 'Your Epic sign-in has expired. Sign in again.');
+      return new AppError('unavailable', 'The download did not finish. Resume it to continue.', true);
+    };
+    return { finished, failure };
   }
 
   async uninstall(id: string): Promise<void> {

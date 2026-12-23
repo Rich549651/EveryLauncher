@@ -25,6 +25,7 @@ const api: EveryLauncherApi = {
     locations: call('games:locations'),
     installInfo: call('games:installInfo'),
     install: call('games:install'),
+    update: call('games:update'),
     discard: call('games:discard'),
     uninstall: call('games:uninstall'), launch: call('games:launch'),
   },

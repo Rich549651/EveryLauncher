@@ -13,6 +13,8 @@ export interface Game {
   /** An unfinished download exists that can be resumed or deleted. */
   partial?: boolean;
   sizeBytes?: number;
+  /** `unfinished`: an update was interrupted, so the game cannot be played until it is finished. */
+  update?: 'available' | 'unfinished';
   /** Has a shortcut in the selected Steam account. */
   inSteam?: boolean;
   /** A picture is available at `cover://art/<store>/<id>`. */
@@ -64,7 +66,7 @@ export type AuthStep =
   | { kind: 'launcher-window'; instructions: string }
   | { kind: 'done' };
 
-export type JobKind = 'install' | 'uninstall' | 'launch' | 'setup' | 'repair';
+export type JobKind = 'install' | 'update' | 'uninstall' | 'launch' | 'setup' | 'repair';
 export type JobState = 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface Job {

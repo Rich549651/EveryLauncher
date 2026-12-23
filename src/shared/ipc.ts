@@ -27,6 +27,7 @@ export const requests = {
   'games:installInfo': gameRefSchema,
   /** The location is only omitted when resuming, or when the store's own client installs. */
   'games:install': z.strictObject({ ref: gameRefSchema, location: z.string().regex(/^[a-z0-9-]{1,40}$/).optional() }),
+  'games:update': gameRefSchema,
   'games:discard': gameRefSchema,
   'games:uninstall': gameRefSchema,
   'games:launch': gameRefSchema,
@@ -61,6 +62,7 @@ export interface Responses {
   'games:locations': StorageLocation[];
   'games:installInfo': InstallInfo;
   'games:install': string;
+  'games:update': string;
   'games:discard': void;
   'games:uninstall': string;
   'games:launch': string;
@@ -100,6 +102,7 @@ export interface EveryLauncherApi {
     locations: Call<'games:locations'>;
     installInfo: Call<'games:installInfo'>;
     install: Call<'games:install'>;
+    update: Call<'games:update'>;
     discard: Call<'games:discard'>;
     uninstall: Call<'games:uninstall'>;
     launch: Call<'games:launch'>;

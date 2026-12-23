@@ -127,6 +127,11 @@ function createHandlers(stores: StoreRegistry): Handlers {
       const directory = location === undefined ? undefined : await storage.directory(location);
       return gameJob('install', ref, (adapter, ctx) => adapter.install(ref, { directory }, ctx));
     },
+    'games:update': (ref) =>
+      gameJob('update', ref, async (adapter, ctx) => {
+        if (!adapter.update) throw new AppError('unavailable', 'This store updates games itself.');
+        await adapter.update(ref, ctx);
+      }),
     'games:discard': async (ref) => {
       if (jobs.isActive(ref)) throw new AppError('conflict', 'Cancel the download first.');
       await stores.get(ref.store).discard?.(ref);

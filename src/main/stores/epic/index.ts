@@ -10,7 +10,7 @@ import type { InstalledGame, StoreAdapter } from '../adapter';
 import type { EpicInstalls } from './installs';
 import type { Legendary } from './legendary';
 
-const cacheSchema = z.array(z.object({ id: z.string(), title: z.string(), tall: z.string().optional(), wide: z.string().optional() }));
+const cacheSchema = z.array(z.object({ id: z.string(), title: z.string(), version: z.string().optional(), tall: z.string().optional(), wide: z.string().optional() }));
 type Cache = z.infer<typeof cacheSchema>;
 
 export interface EpicOptions {
@@ -20,6 +20,11 @@ export interface EpicOptions {
   cacheFile: string;
   /** Shows Epic's sign-in page. Resolves to a one-time code, or null if the user cancelled. */
   login: { open(): Promise<string | null>; cancel(): void };
+}
+
+function updateState(unfinished: boolean, latest: string | undefined, installed: string): Pick<Game, 'update'> {
+  if (unfinished) return { update: 'unfinished' };
+  return latest !== undefined && latest !== installed ? { update: 'available' } : {};
 }
 
 export function createEpicStore({ legendary, installs, proton, cacheFile, login }: EpicOptions): StoreAdapter {
@@ -36,9 +41,9 @@ export function createEpicStore({ legendary, installs, proton, cacheFile, login 
   const fetchList = (): Promise<Cache> =>
     (fetching ??= (async () => {
       const games = (await legendary.list())
-        .map(({ app_name: id, app_title: title, metadata }) => {
+        .map(({ app_name: id, app_title: title, asset_infos, metadata }) => {
           const image = (type: string) => metadata.keyImages.find((i) => i.type === type)?.url;
-          return { id, title: title.trim() || id, tall: image('DieselGameBoxTall'), wide: image('DieselGameBox') };
+          return { id, title: title.trim() || id, version: asset_infos.Windows?.build_version, tall: image('DieselGameBoxTall'), wide: image('DieselGameBox') };
         })
         .filter(({ id }) => gameRefSchema.safeParse({ store: 'epic', id }).success);
       if (await legendary.isSignedIn()) await atomicWrite(cacheFile, JSON.stringify(games));
@@ -46,14 +51,21 @@ export function createEpicStore({ legendary, installs, proton, cacheFile, login 
     })().finally(() => (fetching = undefined)));
   const describe = async (games: Cache): Promise<Game[]> => {
     const [installed, partials] = await Promise.all([legendary.installed(), installs.partials()]);
-    return games.map(({ id, title, tall }) => ({
+    return games.map(({ id, title, tall, version }) => ({
       ref: { store: 'epic', id },
       title,
       installed: id in installed,
       ...(tall && { cover: true }),
       ...(installed[id] && { sizeBytes: installed[id].install_size }),
       ...(id in partials && !(id in installed) && { partial: true }),
+      ...(installed[id] && updateState(partials[id] !== undefined, version, installed[id].version)),
     }));
+  };
+  /** What was just installed is the newest version, even if the saved list is older. */
+  const noteVersion = async (id: string) => {
+    const [games, installed] = await Promise.all([readCache(), legendary.installed()]);
+    const version = installed[id]?.version;
+    if (games && version) await atomicWrite(cacheFile, JSON.stringify(games.map((game) => (game.id === id ? { ...game, version } : game))));
   };
   const status = async () => ({ state: (await legendary.isSignedIn()) ? ('ready' as const) : ('signed-out' as const) });
 
@@ -104,8 +116,14 @@ export function createEpicStore({ legendary, installs, proton, cacheFile, login 
       const game = (await readCache())?.find(({ id }) => id === ref.id);
       if (!game) throw new AppError('not-found', 'That game is not in your library.');
       await installs.install(game.id, game.title, directory, ctx);
+      await noteVersion(game.id);
     },
-    uninstall: (ref) => installs.uninstall(ref.id),
+    update: ({ id }, ctx) =>
+      proton.whileClosed('epic', id, async () => {
+        await installs.update(id, ctx);
+        await noteVersion(id);
+      }),
+    uninstall: ({ id }) => proton.whileClosed('epic', id, () => installs.uninstall(id)),
     discard: (ref) => installs.discard(ref.id),
     launch: async ({ id }, ctx) => {
       const game = (await legendary.installed())[id];
@@ -113,6 +131,7 @@ export function createEpicStore({ legendary, installs, proton, cacheFile, login 
       if (!(await stat(game.install_path).catch(() => null))) {
         throw new AppError('unavailable', "The game's files are missing. If it is on another drive, connect that first.", true);
       }
+      if ((await installs.partials())[id]) throw new AppError('unavailable', 'An update for this game was not finished. Finish it in EveryLauncher first.');
       const details = await legendary.launchDetails(id, ctx.signal);
       const exitCode = await proton.launch(
         {

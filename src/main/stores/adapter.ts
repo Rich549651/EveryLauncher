@@ -43,6 +43,8 @@ export interface StoreAdapter {
   /** Sizes for the install prompt. Only for stores with managed installs. */
   installInfo?(ref: GameRef): Promise<InstallInfo>;
   install(ref: GameRef, options: InstallOptions, ctx: JobContext): Promise<void>;
+  /** Installs a newer version, or finishes an interrupted update. */
+  update?(ref: GameRef, ctx: JobContext): Promise<void>;
   /** Deletes an unfinished download. */
   discard?(ref: GameRef): Promise<void>;
   uninstall(ref: GameRef, ctx: JobContext): Promise<void>;

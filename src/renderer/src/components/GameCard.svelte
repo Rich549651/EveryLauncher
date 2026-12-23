@@ -14,6 +14,7 @@
     {#if cover}<img src={`cover://art/${game.ref.store}/${encodeURIComponent(game.ref.id)}`} alt="" loading="lazy" onerror={() => (failed = true)} />
     {:else}<span class="name">{game.title}</span>{/if}
     {#if job}<span class="tag">{job.kind === 'launch' ? 'Playing' : job.progress === undefined ? 'Working' : `${Math.round(job.progress * 100)}%`}</span>
+    {:else if game.update}<span class="tag">{game.update === 'available' ? 'Update' : 'Update paused'}</span>
     {:else if game.installed}<span class="tag">Installed</span>
     {:else if game.partial}<span class="tag">Paused</span>{/if}
   </span>

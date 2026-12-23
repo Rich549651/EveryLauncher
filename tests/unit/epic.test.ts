@@ -14,6 +14,7 @@ import { Legendary } from '../../src/main/stores/epic/legendary';
 vi.mock('electron', () => ({}));
 const { readCode } = await import('../../src/main/stores/epic/login');
 
+process.env['FAKE_STEP'] = '0.04'; // seconds per 10% of a fake download
 let dir: string;
 beforeEach(async () => (dir = await mkdtemp(join(tmpdir(), 'el-epic-'))));
 afterEach(() => rm(dir, { recursive: true }));
@@ -166,6 +167,51 @@ describe('installing', () => {
     expect(await readdir(folder())).toContain('worker.pid');
   });
 
+  it('updates in place, and will not play a half-updated game', async () => {
+    const store = await signedIn();
+    await store.install(ref, options(), context().ctx);
+    const commands = async () => (await readFile(join(dir, 'epic/commands'), 'utf8')).trim().split('\n').slice(1);
+    const publish = async (version: string) => {
+      await writeFile(join(dir, 'epic/latest'), version);
+      await store.getLibrary({ refresh: true });
+    };
+    expect((await game(store))?.update).toBeUndefined();
+    await publish('2');
+    expect((await game(store))?.update).toBe('available');
+
+    const { ctx, abort, seen } = context();
+    const work = store.update!(ref, ctx);
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(1));
+    abort.abort();
+    await expect(work).rejects.toThrow();
+    expect(await game(store)).toMatchObject({ installed: true, update: 'unfinished' });
+    await expect(store.launch(ref, context().ctx)).rejects.toMatchObject({ code: 'unavailable', message: expect.stringContaining('not finished') as string });
+    await expect(store.discard!(ref)).rejects.toMatchObject({ code: 'conflict' }); // it is an installed game
+
+    // A crash: the new version is on record, but the files cannot be trusted.
+    await writeFile(join(dir, 'epic/crash'), '');
+    await expect(store.update!(ref, context().ctx)).rejects.toThrow('did not finish');
+    expect(await game(store)).toMatchObject({ installed: true, update: 'unfinished' });
+    await rm(join(dir, 'epic/crash'));
+    await store.update!(ref, context().ctx);
+    expect(await commands()).toEqual(['update', 'update', 'repair']);
+    expect((await game(store))?.update).toBeUndefined();
+    expect(await readdir(join(dir, 'games/Epic'))).toEqual(['Apple Test']);
+
+    // The saved list can be older than what gets installed.
+    await publish('3');
+    await writeFile(join(dir, 'epic/latest'), '4');
+    await store.update!(ref, context().ctx);
+    expect((await game(store))?.update).toBeUndefined();
+
+    // Nothing is left behind when an unfinished game is removed.
+    await publish('5');
+    await writeFile(join(dir, 'epic/full'), '');
+    await expect(store.update!(ref, context().ctx)).rejects.toThrow('not enough free space');
+    await store.uninstall(ref, context().ctx);
+    expect(await game(store)).toEqual({ ref, title: 'Apple Test', cover: true, installed: false });
+  });
+
   describe('playing', () => {
     const installed = async () => {
       const store = await signedIn();
@@ -190,6 +236,8 @@ describe('installing', () => {
         PROTONPATH: join(dir, 'steam/compatibilitytools.d/GE-Proton10-25'), STEAM_COMPAT_INSTALL_PATH: folder(),
       });
       expect(open).toBe(true);
+      await expect(store.uninstall(ref, context().ctx)).rejects.toThrow('Close the game first');
+      await expect(store.update!(ref, context().ctx)).rejects.toThrow('Close the game first');
       await expect(store.launch(ref, context().ctx)).rejects.toMatchObject({ code: 'conflict' });
       await writeFile(join(folder(), 'quit'), '');
       expect(await playing).toEqual({ exitCode: 0 });
