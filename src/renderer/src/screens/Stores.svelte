@@ -3,19 +3,29 @@
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
   import Notice from '../components/Notice.svelte';
+  import SignIn from '../components/SignIn.svelte';
   import TextField from '../components/TextField.svelte';
   import { api, app, unwrap } from '../state.svelte';
 
   const STATE = { 'needs-setup': 'Needs setup', 'signed-out': 'Signed out', ready: 'Ready', busy: 'Busy', error: 'Not responding' } as const;
 
-  let signIn = $state.raw<{ store: StoreInfo; step: Exclude<AuthStep, { kind: 'done' }> }>();
+  let signIn = $state.raw<{ store: StoreInfo; step: Exclude<AuthStep, { kind: 'done' | 'web' }> }>();
+  let webSignIn = $state.raw<StoreInfo>();
+  let preparing = $state(false);
   let code = $state('');
   let error = $state('');
 
   async function begin(store: StoreInfo) {
+    if (preparing) return;
+    preparing = true;
     const step = await app.attempt(api.stores.beginAuth(store.id));
+    preparing = false;
     if (!step) return;
     if (step.kind === 'done') return app.reload();
+    if (step.kind === 'web') {
+      webSignIn = store;
+      return;
+    }
     code = error = '';
     signIn = { store, step };
   }
@@ -63,7 +73,7 @@
             {#if store.status.state === 'needs-setup'}
               <Button variant="primary" onclick={() => app.attempt(api.stores.setup(store.id))}>Set up {store.clientName}</Button>
             {:else if store.status.state === 'signed-out'}
-              <Button variant="primary" onclick={() => begin(store)}>Sign in</Button>
+              <Button variant="primary" onclick={() => begin(store)}>{preparing && store.capabilities.ownedLibrary ? 'Getting ready' : 'Sign in'}</Button>
             {:else if store.status.state === 'ready'}
               <Button onclick={() => signOut(store)}>Sign out</Button>
             {:else}
@@ -77,6 +87,10 @@
       </section>
     {/each}
   </div>
+{/if}
+
+{#if webSignIn}
+  <SignIn store={webSignIn} onclose={() => (webSignIn = undefined)} />
 {/if}
 
 {#if signIn}

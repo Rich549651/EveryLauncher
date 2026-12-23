@@ -16,9 +16,9 @@ export interface Game {
 export interface StoreCapabilities {
   /** Can list owned games that are not installed. */
   ownedLibrary: boolean;
-  /** `managed`: we drive it. `via-launcher`: the store's own client does. */
-  install: 'managed' | 'via-launcher';
-  uninstall: 'managed' | 'via-launcher';
+  /** `managed`: we drive it. `via-launcher`: the store's own client does. `unavailable`: not built yet. */
+  install: 'managed' | 'via-launcher' | 'unavailable';
+  uninstall: 'managed' | 'via-launcher' | 'unavailable';
   progress: boolean;
 }
 
@@ -41,6 +41,8 @@ export interface StoreInfo {
 }
 
 export type AuthStep =
+  /** The store's own page, shown inside our window. Completing the auth call opens it. */
+  | { kind: 'web'; instructions: string }
   | { kind: 'code'; instructions: string }
   | { kind: 'launcher-window'; instructions: string }
   | { kind: 'done' };

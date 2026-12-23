@@ -29,9 +29,10 @@ Place all storefronts behind a common adapter interface (`auth`, `getLibrary`, `
 - **Secrets:** Never log, echo, or commit passwords, OAuth tokens, or SteamGridDB API keys. Store auth state in user config only.
 
 ## Steam Shortcuts & Artwork
-- **Adding shortcuts, Steam running (always true in Game Mode):** Use `/usr/bin/steamos-add-to-steam`, then read `shortcuts.vdf` back to learn the real `appid`. Never retry automatically after a timeout. (Planned for Milestone 2.)
+- **Adding shortcuts, Steam running (always true in Game Mode):** Use `/usr/bin/steamos-add-to-steam`, then read `shortcuts.vdf` back to learn the real `appid`. Never retry automatically after a timeout. Tested on SteamOS 3.9: a `.desktop` file is unpacked into `exe` + `LaunchOptions`, its path is kept in `ShortcutPath`, and Steam picks an `appid` that cannot be predicted.
 - **Adding shortcuts, Steam closed:** Go through `src/main/steam/shortcuts/writer.ts` and `merge.ts`, which read/write `~/.local/share/Steam/userdata/<ACCOUNT_ID>/config/shortcuts.vdf` (binary VDF) only while Steam is closed, using a timestamped backup and atomic write/rename.
 - **Grid artwork:** When a SteamGridDB API key is configured, save artwork into `~/.local/share/Steam/userdata/<ACCOUNT_ID>/config/grid/` using the computed non-Steam AppID (`<appId>`, `<appId>p`, `<appId>_hero`, `<appId>_logo`).
+- **On-screen keyboard:** Steam sets `GTK_IM_MODULE=Steam`, which makes Chromium insert typed characters twice. `avoidDoubleTyping` in `src/main/runtime/env.ts` handles it; keep it ahead of Electron's startup.
 - **Steam runtime env hygiene:** When launching `EveryLauncher.AppImage` or external binaries from Game Mode, strip/sanitize Steam-injected `LD_LIBRARY_PATH` / `LD_PRELOAD` if they interfere with AppImage or subprocess execution.
 
 ## Commands & Workflow
@@ -43,6 +44,7 @@ Place all storefronts behind a common adapter interface (`auth`, `getLibrary`, `
   - Build AppImage: `npm run dist` (always `dist/EveryLauncher.AppImage`)
 - Electron in WSL needs system libraries once: `sudo apt install libnss3 libasound2t64`
 - TypeScript stays on 6.0 until typescript-eslint supports 7.
-- **Status:** Milestone 1. Stores are demo data (`src/main/stores/mock/`), and the app only previews Steam shortcuts; nothing calls the writer yet.
+- **Status:** Milestone 2 in progress. Epic sign-in and library are real; Epic install/launch, adding shortcuts and artwork are not built yet. EA and Ubisoft are demo data (`src/main/stores/mock/`). Setting `EVERYLAUNCHER_DEMO_STATE=ready` makes Epic a demo store too.
+- `legendary` is pinned with a checksum in `src/main/runtime/tools.ts`. It exits with 0 even when sign-in fails, so check its stored state instead.
 - **Git hygiene:** `.gitignore` must exclude `CLAUDE.local.md`, `.claude/settings.local.json`, `node_modules/`, `dist/`, `.env`, local auth caches, and `shortcuts.vdf` backups.
 - **Verification rule:** Confirm full keyboard reachability (`Arrow` keys, `Enter`, `Escape`) with zero focus traps before calling a UI change complete; flag real gamepad, Game Mode, and Proton checks as requiring a Steam Deck deploy test.

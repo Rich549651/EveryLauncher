@@ -15,6 +15,7 @@ export const requests = {
   'stores:status': store,
   'stores:beginAuth': store,
   'stores:completeAuth': z.strictObject({ store, code: z.string().trim().max(4096).optional() }),
+  'stores:cancelAuth': store,
   'stores:signOut': store,
   'stores:setup': store,
   'stores:repair': store,
@@ -43,6 +44,7 @@ export interface Responses {
   'stores:status': StoreStatus;
   'stores:beginAuth': AuthStep;
   'stores:completeAuth': StoreStatus;
+  'stores:cancelAuth': void;
   'stores:signOut': void;
   'stores:setup': string;
   'stores:repair': string;
@@ -76,6 +78,7 @@ export interface EveryLauncherApi {
     status: Call<'stores:status'>;
     beginAuth: Call<'stores:beginAuth'>;
     completeAuth: Call<'stores:completeAuth'>;
+    cancelAuth: Call<'stores:cancelAuth'>;
     signOut: Call<'stores:signOut'>;
     setup: Call<'stores:setup'>;
     repair: Call<'stores:repair'>;

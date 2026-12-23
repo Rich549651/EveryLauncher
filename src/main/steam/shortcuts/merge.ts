@@ -56,13 +56,20 @@ export function appIdOf(entry: Entry): number | null {
   return node?.type === 'uint32' ? node.value : null;
 }
 
-/** Ours only if the ledger knows the id AND it runs one of our shims. A matching name is not enough. */
+/**
+ * Ours only if the ledger knows the id AND it came from one of our shims. A matching name is not enough.
+ * Steam unpacks a `.desktop` file into exe and arguments, and keeps its path in ShortcutPath, so that
+ * is checked as well as exe (which entries written directly by us use).
+ */
 export function isOurs(entry: Entry, { ledgerIds, shimsDir }: Ownership): boolean {
   const appId = appIdOf(entry);
-  const exe = findKey(entry.value, 'exe');
-  if (appId === null || !ledgerIds.has(appId) || exe?.type !== 'string') return false;
-  const path = exe.value.toString('utf8').replace(/^"([^"]*)".*$/s, '$1');
-  return normalize(path).startsWith(`${normalize(shimsDir).replace(/\/$/, '')}/`);
+  if (appId === null || !ledgerIds.has(appId)) return false;
+  const root = `${normalize(shimsDir).replace(/\/$/, '')}/`;
+  return ['ShortcutPath', 'exe'].some((key) => {
+    const node = findKey(entry.value, key);
+    if (node?.type !== 'string') return false;
+    return normalize(node.value.toString('utf8').replace(/^"([^"]*)".*$/s, '$1')).startsWith(root);
+  });
 }
 
 export function mergeShortcuts(data: Buffer, changes: ShortcutChanges, owner: Ownership): { data: Buffer; added: number[] } {

@@ -61,7 +61,8 @@ class AppState {
   }
 
   start(): () => void {
-    void this.reload();
+    // Show the saved library at once, then look for new games.
+    void this.reload().then(() => this.reload(true));
     void unwrap(api.jobs.list()).then((jobs) => (this.jobs = jobs), () => {});
     return api.jobs.onChanged((jobs) => {
       const ended = jobs.filter((job) => job.state !== 'running' && this.jobs.some((old) => old.id === job.id && old.state === 'running'));
@@ -77,9 +78,10 @@ class AppState {
 export const app = new AppState();
 
 /** What A or X does for a game, following the store's capabilities. */
-export function primaryAction(game: Game): { label: string; run: () => Promise<unknown> } {
-  if (game.installed) return { label: 'Play', run: () => app.attempt(api.games.launch(game.ref)) };
+export function primaryAction(game: Game): { label: string; run: () => Promise<unknown> } | undefined {
   const store = app.store(game.ref.store);
+  if (store?.capabilities.install === 'unavailable') return undefined;
+  if (game.installed) return { label: 'Play', run: () => app.attempt(api.games.launch(game.ref)) };
   const label = store?.capabilities.install === 'via-launcher' ? `Open ${store.clientName} to install` : 'Install';
   return { label, run: () => app.attempt(api.games.install(game.ref)) };
 }

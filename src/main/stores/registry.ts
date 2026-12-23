@@ -37,6 +37,8 @@ export class StoreRegistry {
     }
     const lists = await Promise.allSettled(ready.map((adapter) => adapter.getLibrary({ refresh })));
     const loaded = lists.filter((list) => list.status === 'fulfilled');
+    const failed = lists.find((list) => list.status === 'rejected');
+    if (failed && lists.length === 1 && failed.reason instanceof AppError) throw failed.reason;
     if (lists.length > 0 && loaded.length === 0) throw new AppError('unavailable', 'No store library could be loaded.', true);
     return loaded.flatMap((list) => list.value).sort((a, b) => a.title.localeCompare(b.title));
   }

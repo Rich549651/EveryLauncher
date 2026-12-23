@@ -1,0 +1,99 @@
+import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const good = 'a'.repeat(32);
+const test = base.extend<{ code: string; epic: { app: ElectronApplication; page: Page } }>({
+  code: [good, { option: true }],
+  epic: async ({ code }, use) => {
+    const root = await mkdtemp(join(tmpdir(), 'el-epic-'));
+    const server = createServer((request, response) => {
+      if (request.url === '/redirect') return response.setHeader('content-type', 'application/json').end(JSON.stringify({ authorizationCode: code }));
+      response.setHeader('content-type', 'text/html').end('<title>Fake Epic</title><input autofocus><a href="/redirect">Log in</a>');
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const env = { ...process.env } as Record<string, string>;
+    delete env['EVERYLAUNCHER_DEMO_STATE'];
+    const app = await _electron.launch({
+      args: ['--ozone-platform=headless', '--ozone-override-screen-size=1280,800', '.'],
+      env: {
+        ...env,
+        EVERYLAUNCHER_DATA_DIR: join(root, 'data'),
+        EVERYLAUNCHER_STEAM_ROOT: join(root, 'steam'),
+        EVERYLAUNCHER_TEST_LEGENDARY: resolve('tests/fixtures/fake-legendary.py'),
+        EVERYLAUNCHER_TEST_LOGIN: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      },
+    });
+    const page = await app.firstWindow();
+    await use({ app, page });
+    await app.close().catch(() => {});
+    server.closeAllConnections();
+    server.close();
+    await rm(root, { recursive: true, force: true });
+  },
+});
+
+async function openLogin(app: ElectronApplication, page: Page): Promise<Page> {
+  await expect(page.getByRole('button', { name: 'Go to Stores' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Sign in' }).first()).toBeFocused();
+  const opened = app.waitForEvent('window');
+  await page.keyboard.press('Enter');
+  const login = await opened;
+  await expect(login.getByRole('link', { name: 'Log in' })).toBeVisible();
+  return login;
+}
+
+test('signs in through the store page and shows the library', async ({ epic: { app, page } }) => {
+  const login = await openLogin(app, page);
+  expect(await login.evaluate(() => [typeof (globalThis as never)['everylauncher'], typeof (globalThis as never)['require'], innerWidth, innerHeight]))
+    .toEqual(['undefined', 'undefined', 1280, 640]);
+  await login.getByRole('link', { name: 'Log in' }).click();
+  await expect(page.getByRole('region', { name: 'Epic Games' })).toContainText('Ready');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.keyboard.press('q');
+  await expect(page.locator('[data-game]')).toHaveCount(2);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Back to library' })).toBeFocused();
+});
+
+test('Escape in the store page cancels', async ({ epic: { app, page } }) => {
+  await openLogin(app, page);
+  // A native key event: Playwright's own keyboard skips Electron's before-input-event.
+  await app.evaluate(({ webContents }) =>
+    webContents.getAllWebContents().find((c) => c.getURL().endsWith('/login'))!.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }));
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign in' }).first()).toBeFocused();
+});
+
+test('gamepad B cancels while the store page has focus, and A does not', async ({ epic: { app, page } }) => {
+  await openLogin(app, page);
+  const tap = (button: number) =>
+    page.evaluate(async (n) => {
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      let down = false;
+      const pad = { axes: [0, 0], get buttons() { return Array.from({ length: 17 }, (_, i) => ({ pressed: down && i === n })); } };
+      navigator.getGamepads = () => [pad as unknown as Gamepad];
+      document.hasFocus = () => false;
+      await wait(); down = true; await wait(); down = false; await wait();
+    }, button);
+  await tap(0);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await tap(1);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test.describe('rejected sign-in', () => {
+  test.use({ code: 'b'.repeat(32) });
+  test('explains the problem and allows another try', async ({ epic: { app, page } }) => {
+    const login = await openLogin(app, page);
+    await login.getByRole('link', { name: 'Log in' }).click();
+    await expect(page.getByRole('alert')).toContainText('did not accept');
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+});

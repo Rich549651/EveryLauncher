@@ -26,14 +26,15 @@
   ]);
 
   export function quick(): void {
-    if (current && !app.activeJob(current.ref)) void primaryAction(current).run();
+    if (current && !app.activeJob(current.ref)) void primaryAction(current)?.run();
   }
   export function openFilter(): void {
     if (games.length > 0) filtering = true;
   }
   export function hints(): Hints {
+    const action = current && !app.activeJob(current.ref) ? primaryAction(current) : undefined;
     return {
-      ...(current && !app.activeJob(current.ref) && { quick: primaryAction(current).label }),
+      ...(action && { quick: action.label }),
       ...(games.length > 0 && { filter: 'Filter' }),
     };
   }

@@ -67,13 +67,13 @@ export class GamepadReader {
   }
 }
 
-export function listenGamepad(emit: (action: Action) => void): () => void {
+export function listenGamepad(emit: (action: Action) => void, always: () => boolean): () => void {
   const reader = new GamepadReader();
   let frame = 0;
   const tick = (now: number) => {
     frame = requestAnimationFrame(tick);
     // A running game owns the controller while our window is not focused.
-    if (!document.hasFocus()) return reader.reset();
+    if (!document.hasFocus() && !always()) return reader.reset();
     const pads = navigator.getGamepads().filter((pad) => pad !== null);
     reader.poll(pads, now).forEach(emit);
   };

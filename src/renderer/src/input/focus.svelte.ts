@@ -28,6 +28,12 @@ const FOCUSABLE = 'button:not(:disabled), input:not(:disabled)';
 let scopes = $state.raw<Scope[]>([]);
 let editing = $state<HTMLInputElement | null>(null);
 let wantContent = false;
+/** Set while a store's own page has focus: the gamepad can then only go back. */
+let backOnly = false;
+
+export function setBackOnly(value: boolean): void {
+  backOnly = value;
+}
 
 const top = () => scopes[scopes.length - 1];
 
@@ -128,7 +134,7 @@ function move(direction: Direction): void {
 
 function perform(action: Action): void {
   const scope = top();
-  if (!scope) return;
+  if (!scope || (backOnly && document.hasFocus() === false && action !== 'back')) return;
   wantContent = false;
   if (editing) {
     stopEditing();
@@ -169,7 +175,7 @@ export function startInput(): () => void {
   const emit = (source: Source) => (action: Action) => {
     if (isNew(action, source)) perform(action);
   };
-  const stops = [listenKeyboard(emit('keyboard'), () => editing !== null), listenGamepad(emit('gamepad'))];
+  const stops = [listenKeyboard(emit('keyboard'), () => editing !== null), listenGamepad(emit('gamepad'), () => backOnly)];
   const observer = new MutationObserver(repair);
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
   return () => {

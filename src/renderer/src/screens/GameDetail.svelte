@@ -23,6 +23,9 @@
   {#if job}
     <Progress value={job.progress} label={KIND[job.kind]} />
     <div class="row"><Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>Cancel {KIND[job.kind].toLowerCase()}</Button></div>
+  {:else if !primary}
+    <p>Installing and playing {store?.name} games is coming in a later version.</p>
+    <div><Button onclick={onclose}>Back to library</Button></div>
   {:else}
     <div class="row">
       <Button variant="primary" data-autofocus onclick={primary.run}>{primary.label}</Button>

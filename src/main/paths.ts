@@ -9,6 +9,9 @@ export function resolvePaths(env: NodeJS.ProcessEnv, home = homedir()) {
     steamRoot: env['EVERYLAUNCHER_STEAM_ROOT'] ?? join(home, '.local/share/Steam'),
     config: join(data, 'config'),
     ledger: join(data, 'state/shortcuts.json'),
+    bin: join(data, 'bin'),
+    epicConfig: join(data, 'epic'),
+    epicLibrary: join(data, 'state/epic-library.json'),
     shims: join(data, 'shims'),
     electron: join(data, 'electron'),
   };

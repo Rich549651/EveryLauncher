@@ -5,27 +5,44 @@ import { ConfigStore } from './config/store';
 import { AppError } from './errors';
 import { registerIpc, type Handlers } from './ipc/register';
 import { resolvePaths } from './paths';
+import { avoidDoubleTyping } from './runtime/env';
 import { JobManager } from './runtime/jobs';
+import { run } from './runtime/spawn';
+import { LEGENDARY, ToolManager } from './runtime/tools';
 import { Ledger } from './steam/shortcuts/ledger';
 import { SteamService } from './steam/shortcuts/service';
 import type { StoreAdapter, JobContext } from './stores/adapter';
+import { createEpicStore } from './stores/epic';
+import { Legendary } from './stores/epic/legendary';
+import { EpicLogin } from './stores/epic/login';
 import { createMockStores } from './stores/mock';
 import { StoreRegistry } from './stores/registry';
 import { createWindow, pageUrl } from './window';
+
+avoidDoubleTyping(process.env); // must run before Electron starts GTK
 
 const paths = resolvePaths(process.env);
 app.setPath('userData', paths.electron); // also scopes the single-instance lock
 
 let window: BrowserWindow | null = null;
 
-/** Lets tests start the demo Epic store signed out or failing. */
-function demoState(value: string | undefined): StoreState {
-  return value === 'signed-out' || value === 'error' ? value : 'ready';
+/** EA and Ubisoft are still demo stores. EVERYLAUNCHER_DEMO_STATE makes Epic one too, for tests. */
+function createStores(): StoreAdapter[] {
+  const demo = process.env['EVERYLAUNCHER_DEMO_STATE'] as StoreState | undefined;
+  if (demo) return createMockStores(demo);
+  // Test doubles, never honoured in the packaged app.
+  const testTool = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LEGENDARY'];
+  const testLogin = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
+  const tools = new ToolManager(paths.bin);
+  const legendary = new Legendary(paths.epicConfig, testTool ? async () => testTool : () => tools.ensure(LEGENDARY), run);
+  const login = new EpicLogin(() => window, testLogin ? { start: `${testLogin}/login`, finish: `${testLogin}/redirect` } : undefined);
+  const others = createMockStores().filter((store) => store.id !== 'epic');
+  return [createEpicStore({ legendary, cacheFile: paths.epicLibrary, login }), ...others];
 }
 
 function createHandlers(): Handlers {
   const config = new ConfigStore(paths.config);
-  const stores = new StoreRegistry(createMockStores(demoState(process.env['EVERYLAUNCHER_DEMO_STATE'])));
+  const stores = new StoreRegistry(createStores());
   const steam = new SteamService(paths.steamRoot, paths.shims, config, new Ledger(paths.ledger));
   const jobs = new JobManager((list) => {
     if (window && !window.isDestroyed()) window.webContents.send(JOBS_CHANGED, list);
@@ -49,6 +66,7 @@ function createHandlers(): Handlers {
     'stores:status': (id) => stores.get(id).getStatus(),
     'stores:beginAuth': (id) => stores.get(id).auth.begin(),
     'stores:completeAuth': ({ store, code }) => stores.get(store).auth.complete({ code }),
+    'stores:cancelAuth': async (id) => stores.get(id).auth.cancel?.(),
     'stores:signOut': (id) => stores.get(id).auth.signOut(),
     'stores:setup': (id) => setupJob('setup', id),
     'stores:repair': (id) => setupJob('repair', id),

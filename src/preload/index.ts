@@ -15,6 +15,7 @@ const api: EveryLauncherApi = {
     status: call('stores:status'),
     beginAuth: call('stores:beginAuth'),
     completeAuth: call('stores:completeAuth'),
+    cancelAuth: call('stores:cancelAuth'),
     signOut: call('stores:signOut'),
     setup: call('stores:setup'),
     repair: call('stores:repair'),

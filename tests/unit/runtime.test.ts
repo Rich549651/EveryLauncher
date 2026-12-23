@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { ConfigStore } from '../../src/main/config/store';
-import { childEnv } from '../../src/main/runtime/env';
+import { avoidDoubleTyping, childEnv } from '../../src/main/runtime/env';
 import { JobManager } from '../../src/main/runtime/jobs';
 import { redact, run } from '../../src/main/runtime/spawn';
 import { createMockStores } from '../../src/main/stores/mock';
@@ -18,6 +18,14 @@ it('removes Steam and AppImage variables from child environments', () => {
   expect(env).toEqual({ PATH: '/usr/bin:/tmp/.mount2', HOME: '/h', WINEPREFIX: '/p' });
 });
 
+it("replaces only Steam's input method", () => {
+  for (const [before, after] of [['Steam', 'gtk-im-context-simple'], ['ibus', 'ibus'], [undefined, undefined]]) {
+    const env = { GTK_IM_MODULE: before };
+    avoidDoubleTyping(env);
+    expect(env.GTK_IM_MODULE).toBe(after);
+  }
+});
+
 it('redacts secrets', () => {
   const line = redact('access_token=abc123 "refresh_token": "def456" Authorization: Bearer ghi789 title=ok');
   expect(line).not.toMatch(/abc123|def456|ghi789/);
@@ -25,9 +33,7 @@ it('redacts secrets', () => {
 });
 
 it('passes arguments literally, without a shell', async () => {
-  const lines: string[] = [];
-  expect(await run('/bin/echo', ['$HOME; echo no'], { onLine: (l) => lines.push(l) })).toBe(0);
-  expect(lines).toEqual(['$HOME; echo no']);
+  expect(await run('/bin/echo', ['$HOME; echo no'])).toEqual({ code: 0, stdout: '$HOME; echo no\n' });
   await expect(run('/no/such/program', [])).rejects.toThrow();
 });
 

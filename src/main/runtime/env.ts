@@ -18,3 +18,12 @@ export function childEnv(source: NodeJS.ProcessEnv, extra: Record<string, string
   }
   return { ...env, ...extra };
 }
+
+/**
+ * Steam sets GTK_IM_MODULE=Steam for programs it starts. That plugin inserts a character for each
+ * key press, but Chromium inserts it too, so text typed on the Deck's keyboard appears twice.
+ * Use GTK's built-in handling instead. Other input methods, such as ibus, are left alone.
+ */
+export function avoidDoubleTyping(env: NodeJS.ProcessEnv): void {
+  if (env['GTK_IM_MODULE']?.toLowerCase() === 'steam') env['GTK_IM_MODULE'] = 'gtk-im-context-simple';
+}

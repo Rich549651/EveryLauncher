@@ -11,23 +11,29 @@ export function redact(line: string): string {
 export interface RunOptions {
   env?: Record<string, string>;
   signal?: AbortSignal;
-  /** Receives output lines with secrets already removed. */
+  /** Receives stderr lines, where tools report progress, with secrets already removed. */
   onLine?: (line: string) => void;
 }
 
+export interface RunResult {
+  code: number;
+  stdout: string;
+}
+
+export type Runner = (command: string, args: readonly string[], options?: RunOptions) => Promise<RunResult>;
+
 /** Runs a program with an argument array. There is deliberately no shell option. */
-export function run(command: string, args: readonly string[], options: RunOptions = {}): Promise<number> {
-  return new Promise((resolve, reject) => {
+export const run: Runner = (command, args, options = {}) =>
+  new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       env: childEnv(process.env, options.env),
       signal: options.signal,
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    for (const stream of [child.stdout, child.stderr]) {
-      createInterface({ input: stream }).on('line', (line) => options.onLine?.(redact(line)));
-    }
+    const output: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => output.push(chunk));
+    createInterface({ input: child.stderr }).on('line', (line) => options.onLine?.(redact(line)));
     child.once('error', reject);
-    child.once('close', (code) => resolve(code ?? -1));
+    child.once('close', (code) => resolve({ code: code ?? -1, stdout: Buffer.concat(output).toString('utf8') }));
   });
-}

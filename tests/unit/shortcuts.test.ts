@@ -66,6 +66,19 @@ describe('mergeShortcuts', () => {
     expect(() => mergeShortcuts(EMPTY_SHORTCUTS, { add: [{ ...spec('A'), exe: `${shimsDir}/../evil` }] }, owner())).toThrow(/nothing was written/);
   });
 
+  it('recognises a shortcut Steam created from our .desktop file', () => {
+    // Shape observed on SteamOS 3.9: exe is the unpacked program, ShortcutPath is the shim.
+    const text = (key: string, value: string): VdfNode => ({ type: 'string', key: raw(key), value: raw(value) });
+    const file = (shim: string) => serializeBinary([{ type: 'map', key: raw('shortcuts'), value: [{ type: 'map', key: raw('0'), value: [
+      { type: 'uint32', key: raw('appid'), value: 2600310863 }, text('exe', '"/home/u/Applications/EveryLauncher.AppImage"'),
+      text('ShortcutPath', shim), text('LaunchOptions', '"--run" "epic:x"'),
+    ] }] }]);
+    const ours = file(`${shimsDir}/epic-x.desktop`);
+    expect(mergeShortcuts(ours, { remove: [2600310863] }, owner(2600310863)).data).toEqual(EMPTY_SHORTCUTS);
+    expect(() => mergeShortcuts(ours, { remove: [2600310863] }, owner())).toThrow(/not created by/);
+    expect(() => mergeShortcuts(file('/other/x.desktop'), { remove: [2600310863] }, owner(2600310863))).toThrow(/not created by/);
+  });
+
   it('rejects damaged files', () => {
     expect(() => mergeShortcuts(foreignFile().subarray(0, 40), {}, owner())).toThrow(/could not be read/);
     expect(() => mergeShortcuts(raw('\x08'), {}, owner())).toThrow(/shortcut list/);

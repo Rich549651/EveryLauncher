@@ -31,6 +31,8 @@ export interface StoreAdapter {
   auth: {
     begin(): Promise<AuthStep>;
     complete(input: { code?: string }): Promise<StoreStatus>;
+    /** Ends a pending `complete` early, as if the user had closed the page. */
+    cancel?(): Promise<void>;
     signOut(): Promise<void>;
   };
   getLibrary(options: { refresh: boolean }): Promise<Game[]>;

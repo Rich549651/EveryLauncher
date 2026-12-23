@@ -1,7 +1,7 @@
 # EveryLauncher
 Unified non-Steam game installer and launcher for the Steam Deck
 
-Early development: the stores currently show demo data, and Steam shortcuts can only be previewed.
+Early development: Epic Games sign-in and library work. EA and Ubisoft show demo data, and games cannot be installed or added to Steam yet.
 
 ## Development
 ```bash
