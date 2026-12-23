@@ -25,6 +25,7 @@ import { Legendary } from './stores/epic/legendary';
 import { EpicLogin } from './stores/epic/login';
 import { createMockStores } from './stores/mock';
 import { StoreRegistry } from './stores/registry';
+import { onExit } from './runtime/exit';
 import { createWindow, pageUrl } from './window';
 
 avoidDoubleTyping(process.env); // must run before Electron starts GTK
@@ -87,7 +88,7 @@ function createHandlers(stores: StoreRegistry): Handlers {
   const jobs = new JobManager((list) => {
     if (window && !window.isDestroyed()) window.webContents.send(JOBS_CHANGED, list);
   });
-  app.on('before-quit', () => jobs.cancelAll());
+  onExit(() => jobs.cancelAll());
 
   const gameJob = async (kind: JobKind, ref: GameRef, work: (adapter: StoreAdapter, ctx: JobContext) => Promise<unknown>) => {
     const adapter = stores.get(ref.store);
@@ -167,7 +168,7 @@ function openWindow(stores: StoreRegistry, failure?: string): void {
 async function runGame(ref: GameRef | undefined): Promise<void> {
   const stores = new StoreRegistry(createStores());
   const abort = new AbortController();
-  app.on('before-quit', () => abort.abort());
+  onExit(() => abort.abort());
   try {
     if (!ref) throw new AppError('invalid-request', 'This Steam shortcut is not valid. Remove it and add the game again.');
     await stores.get(ref.store).launch(ref, { signal: abort.signal, progress: () => {}, log: () => {} });

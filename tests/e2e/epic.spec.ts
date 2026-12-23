@@ -43,6 +43,9 @@ const test = base.extend<{ code: string; epic: { app: ElectronApplication; page:
   },
 });
 
+/** Capturing can fail while the computer is busy; that says nothing about the app. */
+const shot = (page: Page, name: string) => expect(() => page.screenshot({ path: `test-results/shots/${name}.png` })).toPass({ timeout: 10_000 });
+
 async function openLogin(app: ElectronApplication, page: Page): Promise<Page> {
   await expect(page.getByRole('button', { name: 'Go to Stores' })).toBeFocused();
   await page.keyboard.press('Enter');
@@ -64,7 +67,7 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await page.keyboard.press('q');
   await expect(page.locator('[data-game]')).toHaveCount(2);
   await expect.poll(() => page.locator('[data-game="epic:abc"] img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(8);
-  await page.screenshot({ path: 'test-results/shots/epic-covers.png' });
+  await shot(page, 'epic-covers');
   await page.keyboard.press('Enter');
   const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
   await expect(button('Install')).toBeFocused();
@@ -85,7 +88,7 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await expect(button('Play')).toBeFocused({ timeout: 10_000 });
   await page.keyboard.press('Enter');
   await expect(button('Stop game')).toBeFocused();
-  await page.screenshot({ path: 'test-results/shots/epic-playing.png' });
+  await shot(page, 'epic-playing');
   await page.keyboard.press('Enter');
   await expect(button('Keep playing')).toBeFocused();
   await page.keyboard.press('Escape');
@@ -97,7 +100,7 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await expect(button('Play')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(button('Add to Steam')).toBeFocused();
-  await page.screenshot({ path: 'test-results/shots/epic-add.png' });
+  await shot(page, 'epic-add');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('status')).toContainText('now in your Steam library: artwork saved');
   const grid = join(root, 'steam/userdata/1/config/grid');
@@ -178,7 +181,7 @@ test('explains why a game started from Steam cannot run', async ({ epic: { env }
   const page = await app.firstWindow();
   await expect(page.getByRole('dialog')).toContainText('That game is not installed.');
   await expect(page.getByRole('button', { name: 'Close' })).toBeFocused();
-  await page.screenshot({ path: 'test-results/shots/run-failed.png' });
+  await shot(page, 'run-failed');
   const closed = app.waitForEvent('close');
   await page.keyboard.press('Escape').catch(() => {}); // the window is gone before the key is released
   await closed;

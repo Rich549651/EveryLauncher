@@ -3,6 +3,7 @@ productName: EveryLauncher
 directories: { output: dist }
 files: ['out/**', 'package.json', '!node_modules/**']
 npmRebuild: false
+afterPack: ./packaging/after-pack.mjs
 # Static runtime: does not depend on libfuse2 being present in SteamOS.
 toolsets: { appimage: 1.0.3 }
 linux:
