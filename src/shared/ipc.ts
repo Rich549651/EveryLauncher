@@ -1,0 +1,99 @@
+import { z } from 'zod';
+import type {
+  AppInfo, AuthStep, Game, Job, Result, Settings, ShortcutPreview, SteamAccounts, StoreInfo, StoreStatus,
+} from './domain';
+import { STORE_IDS } from './domain';
+
+const none = z.undefined();
+const store = z.enum(STORE_IDS);
+/** Strict: ids become process arguments later, so no leading dash, spaces or path separators. */
+export const gameRefSchema = z.strictObject({ store, id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/) });
+
+/** Request schemas. Main validates every payload against these. */
+export const requests = {
+  'stores:list': none,
+  'stores:status': store,
+  'stores:beginAuth': store,
+  'stores:completeAuth': z.strictObject({ store, code: z.string().trim().max(4096).optional() }),
+  'stores:signOut': store,
+  'stores:setup': store,
+  'stores:repair': store,
+  'library:list': none,
+  'library:refresh': none,
+  'library:get': gameRefSchema,
+  'games:install': gameRefSchema,
+  'games:uninstall': gameRefSchema,
+  'games:launch': gameRefSchema,
+  'jobs:list': none,
+  'jobs:cancel': z.uuid(),
+  'steam:accounts': none,
+  'steam:selectAccount': z.int().positive().max(0xffffffff),
+  'steam:previewShortcuts': none,
+  'settings:get': none,
+  'settings:setArtworkKey': z.string().trim().max(256),
+  'app:info': none,
+  'app:quit': none,
+} as const;
+
+export type Channel = keyof typeof requests;
+export type Request<C extends Channel> = z.output<(typeof requests)[C]>;
+
+export interface Responses {
+  'stores:list': StoreInfo[];
+  'stores:status': StoreStatus;
+  'stores:beginAuth': AuthStep;
+  'stores:completeAuth': StoreStatus;
+  'stores:signOut': void;
+  'stores:setup': string;
+  'stores:repair': string;
+  'library:list': Game[];
+  'library:refresh': Game[];
+  'library:get': Game;
+  'games:install': string;
+  'games:uninstall': string;
+  'games:launch': string;
+  'jobs:list': Job[];
+  'jobs:cancel': void;
+  'steam:accounts': SteamAccounts;
+  'steam:selectAccount': SteamAccounts;
+  'steam:previewShortcuts': ShortcutPreview;
+  'settings:get': Settings;
+  'settings:setArtworkKey': Settings;
+  'app:info': AppInfo;
+  'app:quit': void;
+}
+
+export const JOBS_CHANGED = 'jobs:changed';
+
+type Call<C extends Channel> = Request<C> extends undefined
+  ? () => Promise<Result<Responses[C]>>
+  : (request: Request<C>) => Promise<Result<Responses[C]>>;
+
+/** The complete surface the renderer can see. Job-starting calls resolve to a job id. */
+export interface EveryLauncherApi {
+  stores: {
+    list: Call<'stores:list'>;
+    status: Call<'stores:status'>;
+    beginAuth: Call<'stores:beginAuth'>;
+    completeAuth: Call<'stores:completeAuth'>;
+    signOut: Call<'stores:signOut'>;
+    setup: Call<'stores:setup'>;
+    repair: Call<'stores:repair'>;
+  };
+  library: { list: Call<'library:list'>; refresh: Call<'library:refresh'>; get: Call<'library:get'> };
+  games: { install: Call<'games:install'>; uninstall: Call<'games:uninstall'>; launch: Call<'games:launch'> };
+  jobs: {
+    list: Call<'jobs:list'>;
+    cancel: Call<'jobs:cancel'>;
+    /** Returns the unsubscribe function. */
+    onChanged(listener: (jobs: Job[]) => void): () => void;
+  };
+  steam: {
+    accounts: Call<'steam:accounts'>;
+    selectAccount: Call<'steam:selectAccount'>;
+    previewShortcuts: Call<'steam:previewShortcuts'>;
+  };
+  /** The artwork key is write-only: the renderer only learns whether one is set. */
+  settings: { get: Call<'settings:get'>; setArtworkKey: Call<'settings:setArtworkKey'> };
+  app: { info: Call<'app:info'>; quit: Call<'app:quit'> };
+}

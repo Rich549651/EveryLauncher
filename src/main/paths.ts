@@ -1,0 +1,15 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+/** Resolved at runtime. The overrides exist for tests and never point at real data by default. */
+export function resolvePaths(env: NodeJS.ProcessEnv, home = homedir()) {
+  const data = env['EVERYLAUNCHER_DATA_DIR'] ?? join(home, '.local/share/EveryLauncher');
+  return {
+    data,
+    steamRoot: env['EVERYLAUNCHER_STEAM_ROOT'] ?? join(home, '.local/share/Steam'),
+    config: join(data, 'config'),
+    ledger: join(data, 'state/shortcuts.json'),
+    shims: join(data, 'shims'),
+    electron: join(data, 'electron'),
+  };
+}

@@ -1,2 +1,21 @@
 # EveryLauncher
 Unified non-Steam game installer and launcher for the Steam Deck
+
+Early development: the stores currently show demo data, and Steam shortcuts can only be previewed.
+
+## Development
+```bash
+nvm install          # Node version from .nvmrc
+npm ci
+sudo apt install libnss3 libasound2t64   # Ubuntu/WSL, needed by Electron
+npm run dev
+```
+
+| Command | Purpose |
+|---|---|
+| `npm run check` | Types, Svelte checks and lint |
+| `npm test` | Unit tests |
+| `npm run test:e2e` | Headless Electron tests |
+| `npm run dist` | Build `dist/EveryLauncher.AppImage` |
+
+Without a controller, use the arrow keys, Enter (A), Escape (B), X, Y, Q (LB) and E (RB).

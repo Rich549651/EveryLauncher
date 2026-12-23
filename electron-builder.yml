@@ -1,0 +1,12 @@
+appId: io.github.everylauncher
+productName: EveryLauncher
+directories: { output: dist }
+files: ['out/**', 'package.json', '!node_modules/**']
+npmRebuild: false
+# Static runtime: does not depend on libfuse2 being present in SteamOS.
+toolsets: { appimage: 1.0.3 }
+linux:
+  target: [AppImage]
+  category: Game
+  # Fixed name: the deploy command must always match exactly one file.
+  artifactName: EveryLauncher.AppImage

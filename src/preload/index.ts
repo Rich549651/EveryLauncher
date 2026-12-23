@@ -1,0 +1,42 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { Job, Result } from '../shared/domain';
+import type { Channel, EveryLauncherApi, Request, Responses } from '../shared/ipc';
+
+const call =
+  <C extends Channel>(channel: C) =>
+  (request?: Request<C>): Promise<Result<Responses[C]>> =>
+    ipcRenderer.invoke(channel, request);
+
+const JOBS_CHANGED: typeof import('../shared/ipc').JOBS_CHANGED = 'jobs:changed';
+
+const api: EveryLauncherApi = {
+  stores: {
+    list: call('stores:list'),
+    status: call('stores:status'),
+    beginAuth: call('stores:beginAuth'),
+    completeAuth: call('stores:completeAuth'),
+    signOut: call('stores:signOut'),
+    setup: call('stores:setup'),
+    repair: call('stores:repair'),
+  },
+  library: { list: call('library:list'), refresh: call('library:refresh'), get: call('library:get') },
+  games: { install: call('games:install'), uninstall: call('games:uninstall'), launch: call('games:launch') },
+  jobs: {
+    list: call('jobs:list'),
+    cancel: call('jobs:cancel'),
+    onChanged(listener) {
+      const handler = (_event: unknown, jobs: Job[]) => listener(jobs);
+      ipcRenderer.on(JOBS_CHANGED, handler);
+      return () => ipcRenderer.removeListener(JOBS_CHANGED, handler);
+    },
+  },
+  steam: {
+    accounts: call('steam:accounts'),
+    selectAccount: call('steam:selectAccount'),
+    previewShortcuts: call('steam:previewShortcuts'),
+  },
+  settings: { get: call('settings:get'), setArtworkKey: call('settings:setArtworkKey') },
+  app: { info: call('app:info'), quit: call('app:quit') },
+};
+
+contextBridge.exposeInMainWorld('everylauncher', api);

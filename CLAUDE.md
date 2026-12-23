@@ -1,0 +1,48 @@
+# EveryLauncher
+
+Controller-first multi-store game launcher for SteamOS Game Mode. Unifies Epic Games, EA App, and Ubisoft Connect in one client and adds installed games (with artwork) as non-Steam shortcuts.
+
+## Dev & Deploy Environment
+- **Dev host:** Windows 11 + VS Code + WSL 2. WSL 2 has no native `/dev/input` gamepads—test navigation locally with keyboard bindings, and test real controller input and Game Mode on the Steam Deck over SSH.
+- **Packaging:** Single Linux AppImage (`EveryLauncher.AppImage`) deployed to `~/Applications/EveryLauncher.AppImage`. Do not use Flatpak (avoids sandbox friction with Steam `userdata` and Proton runners).
+- **Shared `~/Applications/` folder:** May already contain EmuDeck and emulator AppImages (e.g., `EmuDeck.AppImage`, `ES-DE.AppImage`). Only write or replace `EveryLauncher.AppImage`—never modify or delete other files in `~/Applications/`.
+- **Machine-specific overrides:** Read SSH host, LAN IP, and local test account notes from `CLAUDE.local.md`. Never hardcode personal hostnames, IPs, or Steam IDs in source code.
+
+## SteamOS Runtime Constraints
+- **Read-only OS root:** SteamOS updates wipe changes outside `/home`. Do not rely on global system packages. Keep managed helper binaries, virtualenvs, configs, and Proton prefixes in user space (e.g., `~/.local/share/EveryLauncher/` or bundled inside the AppImage).
+- **Python:** `/usr/bin/python3` is available on SteamOS, though third-party packages (such as `ValvePython/vdf`) must not be assumed installed globally—either implement binary VDF read/write in Node/TypeScript or bundle Python dependencies.
+- **Store/runner CLIs:** Do not assume `legendary` or `umu-run` exist on the default `PATH` (especially in non-login SSH shells). Check `~/.local/bin` and `~/.local/share/EveryLauncher/bin` at runtime, and design a managed/bundled tool flow.
+- **Multiple Steam accounts:** `~/.local/share/Steam/userdata/` can contain multiple AccountID directories. Never hardcode a user ID or blindly pick the first folder. Read `~/.local/share/Steam/config/loginusers.vdf` (text VDF; use `MostRecent "1"` when present, otherwise the newest `timestamp`, because SteamOS 3.9 omits `MostRecent`; never guess on a tie) and convert SteamID64 to 32-bit AccountID via `SteamID64 - 76561197960265728` using BigInt, or prompt the user to choose an account.
+- **Existing `shortcuts.vdf`:** Emulation setups such as EmuDeck also write to `shortcuts.vdf`. **Always create a timestamped backup and merge/append non-destructively.** Never overwrite the entire file, and block direct binary writes while the Steam client is running.
+
+## Architecture & Stack
+- **Shell & UI:** Electron + Svelte 5 + TypeScript (electron-vite, electron-builder) targeting `1280x800` fullscreen/borderless Game Mode.
+- **Input model:** HTML5 Gamepad API for D-pad, analog sticks, face buttons (`A`/`B`/`X`/`Y`), and bumpers (`LB`/`RB`). Mirror D-pad + `A`/`B` to Arrow keys + `Enter`/`Escape` so every screen is testable in WSL without a gamepad.
+- **UI constraints:** Zero mouse-only dialogs, drag-and-drop requirements, or hover-only states. Keep clear, high-contrast focus rings on every interactive element.
+- **IPC boundary:** Keep filesystem access, child-process spawning, VDF parsing/writing, and credential storage in the Electron main process behind a typed `contextBridge` preload API (`contextIsolation: true`, `nodeIntegration: false`).
+
+## Store Adapters (Unified Interface)
+Place all storefronts behind a common adapter interface (`auth`, `getLibrary`, `install`, `uninstall`, `launch`, `scanInstalled`, `getStatus`):
+- **Epic Games:** Wrap the `legendary` CLI (`auth`, `list`, `install`, `launch`). Handle the browser/authorization-code login flow with controller-friendly instructions.
+- **EA App:** Dedicated Proton/GE-Proton prefix managed via `umu-run` hosting the official Windows `EA App` (`EADesktop.exe`). Provide installer launch + repair action, scan installed titles inside the prefix, and launch games sharing the launcher prefix via `STEAM_COMPAT_DATA_PATH`.
+- **Ubisoft Connect:** Same prefix-launcher pattern for `Ubisoft Connect` (`upc.exe`), sharing its launcher prefix.
+- **Secrets:** Never log, echo, or commit passwords, OAuth tokens, or SteamGridDB API keys. Store auth state in user config only.
+
+## Steam Shortcuts & Artwork
+- **Adding shortcuts, Steam running (always true in Game Mode):** Use `/usr/bin/steamos-add-to-steam`, then read `shortcuts.vdf` back to learn the real `appid`. Never retry automatically after a timeout. (Planned for Milestone 2.)
+- **Adding shortcuts, Steam closed:** Go through `src/main/steam/shortcuts/writer.ts` and `merge.ts`, which read/write `~/.local/share/Steam/userdata/<ACCOUNT_ID>/config/shortcuts.vdf` (binary VDF) only while Steam is closed, using a timestamped backup and atomic write/rename.
+- **Grid artwork:** When a SteamGridDB API key is configured, save artwork into `~/.local/share/Steam/userdata/<ACCOUNT_ID>/config/grid/` using the computed non-Steam AppID (`<appId>`, `<appId>p`, `<appId>_hero`, `<appId>_logo`).
+- **Steam runtime env hygiene:** When launching `EveryLauncher.AppImage` or external binaries from Game Mode, strip/sanitize Steam-injected `LD_LIBRARY_PATH` / `LD_PRELOAD` if they interfere with AppImage or subprocess execution.
+
+## Commands & Workflow
+- Node comes from nvm (`nvm use` reads `.nvmrc`).
+  - Dev preview: `npm run dev`
+  - Typecheck/lint: `npm run check`
+  - Unit tests: `npm test`
+  - End-to-end tests (headless, 1280x800): `npm run test:e2e`
+  - Build AppImage: `npm run dist` (always `dist/EveryLauncher.AppImage`)
+- Electron in WSL needs system libraries once: `sudo apt install libnss3 libasound2t64`
+- TypeScript stays on 6.0 until typescript-eslint supports 7.
+- **Status:** Milestone 1. Stores are demo data (`src/main/stores/mock/`), and the app only previews Steam shortcuts; nothing calls the writer yet.
+- **Git hygiene:** `.gitignore` must exclude `CLAUDE.local.md`, `.claude/settings.local.json`, `node_modules/`, `dist/`, `.env`, local auth caches, and `shortcuts.vdf` backups.
+- **Verification rule:** Confirm full keyboard reachability (`Arrow` keys, `Enter`, `Escape`) with zero focus traps before calling a UI change complete; flag real gamepad, Game Mode, and Proton checks as requiring a Steam Deck deploy test.

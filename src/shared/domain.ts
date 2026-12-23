@@ -1,0 +1,108 @@
+export const STORE_IDS = ['epic', 'ea', 'ubisoft'] as const;
+export type StoreId = (typeof STORE_IDS)[number];
+
+export interface GameRef {
+  store: StoreId;
+  id: string;
+}
+
+export interface Game {
+  ref: GameRef;
+  title: string;
+  installed: boolean;
+  sizeBytes?: number;
+}
+
+export interface StoreCapabilities {
+  /** Can list owned games that are not installed. */
+  ownedLibrary: boolean;
+  /** `managed`: we drive it. `via-launcher`: the store's own client does. */
+  install: 'managed' | 'via-launcher';
+  uninstall: 'managed' | 'via-launcher';
+  progress: boolean;
+}
+
+export type StoreState = 'needs-setup' | 'signed-out' | 'ready' | 'busy' | 'error';
+
+export interface StoreStatus {
+  state: StoreState;
+  message?: string;
+}
+
+export interface StoreInfo {
+  id: StoreId;
+  name: string;
+  /** Name of the client the user sees, for example "EA App". */
+  clientName: string;
+  capabilities: StoreCapabilities;
+  status: StoreStatus;
+  /** True while the store is backed by fake data. */
+  demo: boolean;
+}
+
+export type AuthStep =
+  | { kind: 'code'; instructions: string }
+  | { kind: 'launcher-window'; instructions: string }
+  | { kind: 'done' };
+
+export type JobKind = 'install' | 'uninstall' | 'launch' | 'setup' | 'repair';
+export type JobState = 'running' | 'done' | 'failed' | 'cancelled';
+
+export interface Job {
+  id: string;
+  kind: JobKind;
+  label: string;
+  store: StoreId;
+  game?: GameRef;
+  state: JobState;
+  /** 0..1, or undefined when progress is unknown. */
+  progress?: number;
+  error?: string;
+}
+
+export interface SteamAccount {
+  accountId: number;
+  personaName: string;
+}
+
+export interface SteamAccounts {
+  accounts: SteamAccount[];
+  selectedId: number | null;
+  /** How the selection was made; `none` means the user has to choose. */
+  reason: 'saved' | 'most-recent' | 'timestamp' | 'only' | 'none';
+}
+
+export interface ShortcutPreview {
+  accountId: number;
+  steamRunning: boolean;
+  total: number;
+  ours: number;
+  foreign: number;
+  /** Titles that would be added. Nothing is written. */
+  wouldAdd: string[];
+}
+
+export interface Settings {
+  hasArtworkKey: boolean;
+}
+
+export interface AppInfo {
+  version: string;
+}
+
+export type ErrorCode =
+  | 'invalid-request'
+  | 'not-found'
+  | 'conflict'
+  | 'unavailable'
+  | 'steam-running'
+  | 'bad-file'
+  | 'internal';
+
+export interface AppErrorData {
+  code: ErrorCode;
+  message: string;
+  retryable: boolean;
+}
+
+export type Result<T> = { ok: true; data: T } | { ok: false; error: AppErrorData };
