@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { GameRef, Job, JobKind, StoreId } from '../../shared/domain';
 import { AppError } from '../errors';
+import { SaveQuestionError } from '../saves/sync';
 import type { JobContext } from '../stores/adapter';
 
 const KEEP_FINISHED = 20;
@@ -25,7 +26,8 @@ export class JobManager {
     return [...this.jobs.values()].map(({ job }) => ({ ...job }));
   }
 
-  start(request: JobRequest, work: (ctx: JobContext) => Promise<unknown>): string {
+  /** `after` runs when the job has ended in any way. */
+  start(request: JobRequest, work: (ctx: JobContext) => Promise<unknown>, after?: () => unknown): string {
     const clash = [...this.jobs.values()].some(
       ({ job }) => job.state === 'running' && job.store === request.store && job.game?.id === request.game?.id,
     );
@@ -49,6 +51,11 @@ export class JobManager {
         this.changed();
       },
       log: () => {},
+      stage: (text) => {
+        if (text) job.stage = text;
+        else delete job.stage;
+        this.changed();
+      },
     };
     Promise.resolve()
       .then(() => {
@@ -59,12 +66,15 @@ export class JobManager {
         () => (job.state = abort.signal.aborted ? 'cancelled' : 'done'),
         (error: unknown) => {
           job.state = abort.signal.aborted ? 'cancelled' : 'failed';
+          if (job.state === 'failed' && error instanceof SaveQuestionError) job.question = error.question;
           if (job.state === 'failed') job.error = error instanceof AppError ? error.message : 'Something went wrong.';
         },
       )
       .finally(() => {
+        delete job.stage;
         this.prune();
         this.changed();
+        after?.();
       });
     return job.id;
   }

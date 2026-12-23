@@ -4,6 +4,7 @@
   import Dialog from './components/Dialog.svelte';
   import HintBar from './components/HintBar.svelte';
   import InstallDialog from './components/InstallDialog.svelte';
+  import SaveDialog from './components/SaveDialog.svelte';
   import TabBar from './components/TabBar.svelte';
   import { focusContent, focusScope, startInput } from './input/focus.svelte';
   import Downloads from './screens/Downloads.svelte';
@@ -60,6 +61,10 @@
 
 {#if app.installing}
   <InstallDialog game={app.installing} onclose={() => (app.installing = undefined)} />
+{/if}
+
+{#if app.asking?.question}
+  <SaveDialog title={app.asking.label} question={app.asking.question} playing={app.asking.kind === 'launch'} onchoose={(choice) => app.answer(choice)} onclose={() => (app.asking = undefined)} />
 {/if}
 
 {#if exiting}

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Stands in for umu-run: records how it was started, then "plays" until stopped or a file named quit appears."""
 import json, os, signal, sys, time
+if sys.argv[1:] == ['createprefix']:
+    os.makedirs(os.environ['WINEPREFIX'] + '/drive_c/users/steamuser/AppData/LocalLow', exist_ok=True)
+    open(os.environ['WINEPREFIX'] + '/user.reg', 'w').close()
+    sys.exit(0)
 def stop(*_):
     open('stopped', 'w').close()
     sys.exit(130)

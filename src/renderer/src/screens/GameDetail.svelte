@@ -47,13 +47,14 @@
     {#if game.sizeBytes}· {formatSize(game.sizeBytes)}{/if}
     {#if game.update === 'available'}· Update available{/if}
     {#if game.inSteam}· In Steam{/if}
+    {#if game.cloudSaves}· {game.cloudSaves === 'waiting' ? 'Cloud saves not synced yet' : 'Cloud saves'}{/if}
     {#if store?.demo}· Demo data{/if}
   </p>
-  {#if job?.kind === 'launch'}
+  {#if job?.kind === 'launch' && !job.stage}
     <p>Playing now. The first start can take a few minutes while Proton is set up.</p>
     <div class="row"><Button data-autofocus onclick={() => (stopping = true)}>Stop game</Button></div>
   {:else if job}
-    <Progress value={job.progress} label={KIND[job.kind]} />
+    <Progress value={job.progress} label={job.stage ?? KIND[job.kind]} />
     <div class="row"><Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>Cancel {KIND[job.kind].toLowerCase()}</Button></div>
   {:else}
     {#if game.update === 'unfinished'}<p>An update was interrupted. Finish it to play this game again.</p>{/if}
@@ -62,6 +63,7 @@
       {#if game.update === 'available'}<Button onclick={() => app.attempt(api.games.update(game.ref))}>Update</Button>{/if}
       {#if game.installed && !game.inSteam && store && !store.demo}<Button onclick={addToSteam}>{adding ? 'Adding to Steam' : 'Add to Steam'}</Button>{/if}
       {#if game.installed && game.inSteam}<Button onclick={() => updateArtwork()}>{updating ? 'Updating artwork' : 'Update Steam artwork'}</Button>{/if}
+      {#if game.installed && game.cloudSaves === 'waiting'}<Button onclick={() => app.attempt(api.games.syncSaves({ ref: game.ref }))}>Sync saves</Button>{/if}
       {#if game.installed}<Button onclick={() => (confirming = true)}>{removeLabel}</Button>{/if}
       {#if game.partial}<Button onclick={discard}>Delete partial download</Button>{/if}
       {#if !primary}<Button onclick={onclose}>Back to library</Button>{/if}

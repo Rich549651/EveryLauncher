@@ -17,6 +17,8 @@ export interface Game {
   update?: 'available' | 'unfinished';
   /** Has a shortcut in the selected Steam account. */
   inSteam?: boolean;
+  /** Its saves are kept in the store's cloud. `waiting`: played since they were last synced. */
+  cloudSaves?: 'on' | 'waiting';
   /** A picture is available at `cover://art/<store>/<id>`. */
   cover?: boolean;
 }
@@ -66,7 +68,7 @@ export type AuthStep =
   | { kind: 'launcher-window'; instructions: string }
   | { kind: 'done' };
 
-export type JobKind = 'install' | 'update' | 'uninstall' | 'launch' | 'setup' | 'repair';
+export type JobKind = 'install' | 'update' | 'uninstall' | 'launch' | 'setup' | 'repair' | 'sync';
 export type JobState = 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface Job {
@@ -78,8 +80,22 @@ export interface Job {
   state: JobState;
   /** 0..1, or undefined when progress is unknown. */
   progress?: number;
+  /** What it is doing, when that is not obvious from its kind. */
+  stage?: string;
   error?: string;
+  /** It stopped because the user has to decide. */
+  question?: SaveQuestion;
 }
+
+export interface SaveQuestion {
+  /** `conflict`: both changed. `download`: the cloud has a newer save that could not be fetched. */
+  problem: 'conflict' | 'download';
+  /** When each was last changed, in ms. Left out when there is none to choose. */
+  device?: number;
+  cloud?: number;
+}
+/** Which save to keep, or `skip` to play without syncing. */
+export type SaveChoice = 'device' | 'cloud' | 'skip';
 
 export interface SteamAccount {
   accountId: number;

@@ -9,8 +9,9 @@ import type { Proton } from '../../runtime/proton';
 import type { InstalledGame, StoreAdapter } from '../adapter';
 import type { EpicInstalls } from './installs';
 import type { Legendary } from './legendary';
+import { saveFilter, saveFolder, saveRulesSchema } from './saves';
 
-const cacheSchema = z.array(z.object({ id: z.string(), title: z.string(), version: z.string().optional(), tall: z.string().optional(), wide: z.string().optional() }));
+const cacheSchema = z.array(z.object({ id: z.string(), title: z.string(), version: z.string().optional(), tall: z.string().optional(), wide: z.string().optional(), saves: saveRulesSchema.optional() }));
 type Cache = z.infer<typeof cacheSchema>;
 
 export interface EpicOptions {
@@ -43,7 +44,10 @@ export function createEpicStore({ legendary, installs, proton, cacheFile, login 
       const games = (await legendary.list())
         .map(({ app_name: id, app_title: title, asset_infos, metadata }) => {
           const image = (type: string) => metadata.keyImages.find((i) => i.type === type)?.url;
-          return { id, title: title.trim() || id, version: asset_infos.Windows?.build_version, tall: image('DieselGameBoxTall'), wide: image('DieselGameBox') };
+          const attribute = (name: string) => metadata.customAttributes[name]?.value;
+          const folder = attribute('CloudSaveFolder');
+          const saves = folder ? { folder, include: attribute('CloudIncludeList'), exclude: attribute('CloudExcludeList') } : undefined;
+          return { id, title: title.trim() || id, version: asset_infos.Windows?.build_version, tall: image('DieselGameBoxTall'), wide: image('DieselGameBox'), saves };
         })
         .filter(({ id }) => gameRefSchema.safeParse({ store: 'epic', id }).success);
       if (await legendary.isSignedIn()) await atomicWrite(cacheFile, JSON.stringify(games));
@@ -51,11 +55,12 @@ export function createEpicStore({ legendary, installs, proton, cacheFile, login 
     })().finally(() => (fetching = undefined)));
   const describe = async (games: Cache): Promise<Game[]> => {
     const [installed, partials] = await Promise.all([legendary.installed(), installs.partials()]);
-    return games.map(({ id, title, tall, version }) => ({
+    return games.map(({ id, title, tall, version, saves }) => ({
       ref: { store: 'epic', id },
       title,
       installed: id in installed,
       ...(tall && { cover: true }),
+      ...(saves && { cloudSaves: 'on' as const }),
       ...(installed[id] && { sizeBytes: installed[id].install_size }),
       ...(id in partials && !(id in installed) && { partial: true }),
       ...(installed[id] && updateState(partials[id] !== undefined, version, installed[id].version)),
@@ -125,6 +130,27 @@ export function createEpicStore({ legendary, installs, proton, cacheFile, login 
       }),
     uninstall: ({ id }) => proton.whileClosed('epic', id, () => installs.uninstall(id)),
     discard: (ref) => installs.discard(ref.id),
+    saves: async ({ id }) => {
+      const [games, installed, account] = await Promise.all([readCache(), legendary.installed(), legendary.account()]);
+      const rules = games?.find((game) => game.id === id)?.saves;
+      const install = installed[id]?.install_path;
+      if (!rules || !install || !account) return null;
+      const places = { home: join(proton.prefix('epic', id), 'drive_c/users/steamuser'), install, account };
+      const folder = () => saveFolder(rules.folder, places);
+      const first = await folder();
+      if (first === null) return null;
+      return {
+        account,
+        removedWithGame: first.startsWith(join(install, '/')),
+        folder: async () => (await folder()) ?? first,
+        matches: saveFilter(rules),
+        prepare: (signal) => proton.prepare('epic', id, signal),
+        versions: (signal) => legendary.cloudSaves(id, signal),
+        download: (transfer, signal) => legendary.transferSave(id, 'download', transfer, signal),
+        upload: (transfer, signal) => legendary.transferSave(id, 'upload', transfer, signal),
+        exclusive: (work) => proton.whileClosed('epic', id, work),
+      };
+    },
     launch: async ({ id }, ctx) => {
       const game = (await legendary.installed())[id];
       if (!game) throw new AppError('not-found', 'That game is not installed.');

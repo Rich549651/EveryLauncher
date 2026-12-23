@@ -1,5 +1,5 @@
 import { app, nativeImage, protocol, type BrowserWindow } from 'electron';
-import type { GameRef, JobKind, StoreId, StoreState } from '../shared/domain';
+import type { GameRef, JobKind, SaveChoice, SaveQuestion, StoreId, StoreState } from '../shared/domain';
 import { JOBS_CHANGED } from '../shared/ipc';
 import { Covers } from './artwork/covers';
 import { downloadImage, onDomain, type ImageFile } from './artwork/images';
@@ -14,6 +14,7 @@ import { Proton } from './runtime/proton';
 import { Storage } from './runtime/storage';
 import { run } from './runtime/spawn';
 import { LEGENDARY, ToolManager, UMU } from './runtime/tools';
+import { SaveQuestionError, SaveSync } from './saves/sync';
 import { SteamArtwork } from './steam/artwork';
 import { Ledger } from './steam/shortcuts/ledger';
 import { SteamService } from './steam/shortcuts/service';
@@ -37,6 +38,9 @@ app.setPath('userData', requested === null ? paths.electron : paths.electronRun)
 protocol.registerSchemesAsPrivileged([{ scheme: 'cover', privileges: { standard: true, secure: true } }]);
 
 let window: BrowserWindow | null = null;
+const saves = new SaveSync(paths.saves);
+/** Set while a question is on screen for a game started from Steam. */
+let answer: ((choice: SaveChoice | 'retry' | null) => void) | undefined;
 
 function downloadStoreImage(url: string): Promise<ImageFile> {
   const test = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
@@ -90,11 +94,27 @@ function createHandlers(stores: StoreRegistry): Handlers {
   });
   onExit(() => jobs.cancelAll());
 
-  const gameJob = async (kind: JobKind, ref: GameRef, work: (adapter: StoreAdapter, ctx: JobContext) => Promise<unknown>) => {
+  const gameJob = async (kind: JobKind, ref: GameRef, work: (adapter: StoreAdapter, ctx: JobContext) => Promise<unknown>, after?: () => unknown) => {
     const adapter = stores.get(ref.store);
     const game = await stores.game(ref);
-    return jobs.start({ kind, label: game.title, store: ref.store, game: ref }, (ctx) => work(adapter, ctx));
+    return jobs.start({ kind, label: game.title, store: ref.store, game: ref }, (ctx) => work(adapter, ctx), after);
   };
+  const syncJob = (ref: GameRef, choice?: SaveChoice) =>
+    gameJob('sync', ref, async (adapter, ctx) => {
+      const source = await adapter.saves?.(ref);
+      if (!source) throw new AppError('unavailable', 'This game has no cloud saves.');
+      await saves.sync(ref, source, choice, ctx);
+    });
+  const syncIfPlayed = async (ref: GameRef) => {
+    if (await saves.isPending(ref)) await syncJob(ref);
+  };
+  /** Saves from games that Steam closed, or that were played offline. */
+  const syncWaiting = async () => {
+    for (const { ref, cloudSaves } of await saves.mark(await stores.library(false))) {
+      if (cloudSaves === 'waiting') await syncJob(ref).catch(() => {}); // busy: that also ends with a sync
+    }
+  };
+  let startupSync = true;
   const setupJob = async (kind: 'setup' | 'repair', id: StoreId) => {
     const adapter = stores.get(id);
     const { setup } = adapter;
@@ -114,8 +134,13 @@ function createHandlers(stores: StoreRegistry): Handlers {
     },
     'stores:setup': (id) => setupJob('setup', id),
     'stores:repair': (id) => setupJob('repair', id),
-    'library:list': async () => steam.mark(await stores.library(false)),
-    'library:refresh': async () => steam.mark(await stores.library(true)),
+    'library:list': async () => steam.mark(await saves.mark(await stores.library(false))),
+    'library:refresh': async () => {
+      const games = await steam.mark(await saves.mark(await stores.library(true)));
+      if (startupSync) void syncWaiting().catch(() => {});
+      startupSync = false;
+      return games;
+    },
     'library:get': (ref) => stores.game(ref),
     'games:locations': () => storage.list(),
     'games:installInfo': async (ref) => {
@@ -136,8 +161,16 @@ function createHandlers(stores: StoreRegistry): Handlers {
       if (jobs.isActive(ref)) throw new AppError('conflict', 'Cancel the download first.');
       await stores.get(ref.store).discard?.(ref);
     },
-    'games:uninstall': (ref) => gameJob('uninstall', ref, (adapter, ctx) => adapter.uninstall(ref, ctx)),
-    'games:launch': (ref) => gameJob('launch', ref, (adapter, ctx) => adapter.launch(ref, ctx)),
+    'games:uninstall': (ref) =>
+      gameJob('uninstall', ref, async (adapter, ctx) => {
+        const source = await adapter.saves?.(ref);
+        if (source) await saves.beforeUninstall(ref, source, ctx);
+        ctx.stage?.(undefined);
+        await adapter.uninstall(ref, ctx);
+      }),
+    'games:launch': ({ ref, saves: choice }) =>
+      gameJob('launch', ref, (adapter, ctx) => play(adapter, ref, choice, ctx), () => void syncIfPlayed(ref).catch(() => {})),
+    'games:syncSaves': ({ ref, saves: choice }) => syncJob(ref, choice),
     'jobs:list': async () => jobs.list(),
     'jobs:cancel': async (id) => jobs.cancel(id),
     'steam:accounts': () => steam.accounts(),
@@ -157,38 +190,88 @@ function createHandlers(stores: StoreRegistry): Handlers {
     'settings:get': () => config.settings(),
     'settings:setArtworkKey': (key) => config.setArtworkKey(key),
     'app:info': async () => ({ version: app.getVersion() }),
+    'app:answer': async (choice) => answer?.(choice),
     'app:quit': async () => app.quit(),
   };
 }
 
-function openWindow(stores: StoreRegistry, failure?: string): void {
-  registerIpc(
-    createHandlers(stores),
-    (event) => event.senderFrame !== null && event.senderFrame === window?.webContents.mainFrame && event.senderFrame.url.startsWith(pageUrl),
-  );
-  window = createWindow(failure);
+/** Brings the saves up to date, then plays. */
+async function play(adapter: StoreAdapter, ref: GameRef, choice: SaveChoice | undefined, ctx: JobContext): Promise<void> {
+  const source = await adapter.saves?.(ref);
+  if (source) await saves.beforePlay(ref, source, choice, ctx);
+  ctx.stage?.(undefined);
+  await adapter.launch(ref, ctx);
 }
 
-/** Plays one game without showing our own window, unless something goes wrong. */
+let registered = false;
+function openWindow(stores: StoreRegistry, view?: Parameters<typeof createWindow>[0]): void {
+  if (!registered) {
+    registerIpc(
+      createHandlers(stores),
+      (event) => event.senderFrame !== null && event.senderFrame === window?.webContents.mainFrame && event.senderFrame.url.startsWith(pageUrl),
+    );
+    registered = true;
+  }
+  window = createWindow(view);
+}
+
+/** Shows a question about saves and closes again. Null when the user backs out. */
+async function askAboutSaves(stores: StoreRegistry, ref: GameRef, question: SaveQuestion): Promise<SaveChoice | 'retry' | null> {
+  const { title } = await stores.game(ref);
+  await app.whenReady();
+  openWindow(stores, { saves: { title, question } });
+  const asked = window!;
+  const choice = await new Promise<SaveChoice | 'retry' | null>((resolve) => {
+    answer = resolve;
+    asked.once('closed', () => resolve(null));
+  });
+  if (!asked.isDestroyed()) {
+    const closed = new Promise<void>((resolve) => asked.once('closed', () => resolve()));
+    asked.destroy();
+    await closed;
+  }
+  answer = undefined;
+  return choice;
+}
+
+/** Plays one game without showing our own window, unless something needs the user. */
 async function runGame(ref: GameRef | undefined): Promise<void> {
   const stores = new StoreRegistry(createStores());
   const abort = new AbortController();
   onExit(() => abort.abort());
+  const ctx: JobContext = { signal: abort.signal, progress: () => {}, log: () => {} };
   try {
     if (!ref) throw new AppError('invalid-request', 'This Steam shortcut is not valid. Remove it and add the game again.');
-    await stores.get(ref.store).launch(ref, { signal: abort.signal, progress: () => {}, log: () => {} });
+    const adapter = stores.get(ref.store);
+    let choice: SaveChoice | undefined;
+    for (;;) {
+      try {
+        await play(adapter, ref, choice, ctx);
+        break;
+      } catch (error) {
+        if (!(error instanceof SaveQuestionError) || abort.signal.aborted) throw error;
+        const chosen = await askAboutSaves(stores, ref, error.question);
+        if (chosen === null) return app.quit();
+        choice = chosen === 'retry' ? undefined : chosen;
+      }
+    }
+    // Anything that goes wrong here is tried again the next time the game or the app starts.
+    const source = await adapter.saves?.(ref);
+    if (source) await saves.sync(ref, source, undefined, ctx).catch(() => {});
   } catch (error) {
     // Steam can start a shortcut twice in a row; the first one is already playing.
     const running = error instanceof AppError && error.code === 'conflict';
     if (!abort.signal.aborted && !running) {
       await app.whenReady();
-      return openWindow(stores, error instanceof AppError ? error.message : 'Something went wrong.');
+      return openWindow(stores, { failed: error instanceof AppError ? error.message : 'Something went wrong.' });
     }
   }
   app.quit();
 }
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => {
+  if (!answer) app.quit(); // otherwise the game starts next
+});
 if (requested !== null) {
   void runGame(requested);
 } else if (!app.requestSingleInstanceLock()) {

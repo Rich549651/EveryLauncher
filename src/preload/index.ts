@@ -27,7 +27,7 @@ const api: EveryLauncherApi = {
     install: call('games:install'),
     update: call('games:update'),
     discard: call('games:discard'),
-    uninstall: call('games:uninstall'), launch: call('games:launch'),
+    uninstall: call('games:uninstall'), launch: call('games:launch'), syncSaves: call('games:syncSaves'),
   },
   jobs: {
     list: call('jobs:list'),
@@ -46,7 +46,7 @@ const api: EveryLauncherApi = {
     applyArtwork: call('steam:applyArtwork'),
   },
   settings: { get: call('settings:get'), setArtworkKey: call('settings:setArtworkKey') },
-  app: { info: call('app:info'), quit: call('app:quit') },
+  app: { info: call('app:info'), answer: call('app:answer'), quit: call('app:quit') },
 };
 
 contextBridge.exposeInMainWorld('everylauncher', api);

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stands in for legendary, copying the behaviour the app depends on (including exit code 0 on failed sign-in)."""
-import json, os, shutil, subprocess, sys, time
+import calendar, json, os, shutil, subprocess, sys, time
 config = os.environ['LEGENDARY_CONFIG_PATH']
 user = os.path.join(config, 'user.json')
 args = [a for a in sys.argv[1:] if a != '-y']
@@ -20,7 +20,7 @@ elif args == ['auth', '--delete']:
     if os.path.exists(user): os.remove(user)
 elif args[0] == 'list':
     if not os.path.exists(user) or os.path.exists(os.path.join(config, 'offline')): sys.exit(1)
-    print(json.dumps([{'app_name': 'Zed1', 'app_title': 'Zebra Test ', 'metadata': {}}, {'app_name': 'abc', 'app_title': 'Apple Test', 'asset_infos': {'Windows': {'build_version': latest}}, 'metadata': {'keyImages': [
+    print(json.dumps([{'app_name': 'Zed1', 'app_title': 'Zebra Test ', 'metadata': {}}, {'app_name': 'abc', 'app_title': 'Apple Test', 'asset_infos': {'Windows': {'build_version': latest}}, 'metadata': {'customAttributes': {'CloudSaveFolder': {'type': 'STRING', 'value': '{AppData}/../locallow/Apple/{EpicID}/'}, 'CloudExcludeList': {'value': 'Logs/, *.tmp'}}, 'keyImages': [
                           {'type': t, 'url': os.environ.get('EVERYLAUNCHER_TEST_LOGIN', 'https://cdn1.epicgames.com') + '/' + t + '.png'} for t in ('DieselGameBoxTall', 'DieselGameBox')]}},
                       {'app_name': '--bad', 'app_title': 'Unsafe id'}]))
 elif args[0] == 'info':
@@ -61,5 +61,35 @@ elif args[0] == 'launch':
     print(json.dumps({'game_directory': path, 'game_executable': 'bin/game.exe', 'working_directory': path, 'game_parameters': ['-one'],
                       'user_parameters': [], 'egl_parameters': ['-AUTH_PASSWORD=' + ('' if '--offline' in args else 'hunter2')],
                       'environment': {'FROM_STORE': '1'}, 'launch_command': []}))
+elif args[0] == 'list-saves':
+    if flag('offline'): sys.exit(1)
+    print('Save games:')
+    cloud = os.path.join(config, 'cloud', args[1])
+    if os.path.isdir(cloud):
+        print(f'- x ("{args[1]}")')
+        for name in sorted(os.listdir(cloud)): print(' + ' + name + '.manifest')
+elif args[0] == 'sync-saves':
+    if flag('offline') or args[1] not in installed: sys.exit(1)
+    if '--save-path' in args:
+        installed[args[1]]['save_path'] = opt('--save-path')
+        save()
+    path = installed[args[1]]['save_path']
+    cloud = os.path.join(config, 'cloud', args[1])
+    if '--force-upload' in args:
+        newest = max(os.stat(os.path.join(d, f)).st_mtime for d, _, fs in os.walk(path) for f in fs)
+        name = time.strftime('%Y.%m.%d-%H.%M.%S', time.gmtime(newest))
+        shutil.copytree(path, os.path.join(cloud, name), dirs_exist_ok=True)
+        if flag('lossy'): open(os.path.join(cloud, name, 'slot1.sav'), 'w').close()  # errors are not reported
+        log('[Core] INFO: Finished uploading savegame.')
+    else:
+        name = max(os.listdir(cloud))
+        if flag('bad-download'):
+            log('[Core] ERROR: Download failed, status code: 500')
+        else:
+            shutil.copytree(os.path.join(cloud, name), path, dirs_exist_ok=True)
+            made = calendar.timegm(time.strptime(name, '%Y.%m.%d-%H.%M.%S'))
+            for d, _, fs in os.walk(path):
+                for f in fs: os.utime(os.path.join(d, f), (made, made))
+        log('[Core] INFO: Successfully completed savegame download.')
 else:
     sys.exit(2)

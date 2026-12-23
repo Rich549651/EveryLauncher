@@ -14,10 +14,15 @@ const gameSchema = z.object({
   app_title: z.string(),
   asset_infos: z.object({ Windows: z.object({ build_version: z.string() }).optional() }).catch({}),
   // Artwork is optional, so anything unexpected there must not hide the game.
-  metadata: z.object({ keyImages: z.array(z.object({ type: z.string(), url: z.string() })).catch([]) }).catch({ keyImages: [] }),
+  metadata: z
+    .object({
+      keyImages: z.array(z.object({ type: z.string(), url: z.string() })).catch([]),
+      customAttributes: z.record(z.string(), z.object({ value: z.string().optional() })).catch({}),
+    })
+    .catch({ keyImages: [], customAttributes: {} }),
 });
 export type LegendaryGame = z.infer<typeof gameSchema>;
-const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number(), version: z.string(), can_run_offline: z.boolean().optional() }));
+const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number(), version: z.string(), can_run_offline: z.boolean().optional(), save_path: z.string().nullish() }));
 export type InstalledRecords = z.infer<typeof installedSchema>;
 const infoSchema = z.object({ manifest: z.object({ disk_size: z.number(), download_size: z.number() }) });
 
@@ -43,11 +48,15 @@ export class Legendary {
 
   /** Local check only: legendary clears this file when Epic rejects the stored sign-in. */
   async isSignedIn(): Promise<boolean> {
+    return (await this.account()) !== null;
+  }
+
+  async account(): Promise<string | null> {
     const raw = await readIfExists(join(this.configDir, 'user.json'));
     try {
-      return raw !== null && z.object({ account_id: z.string().min(1) }).safeParse(JSON.parse(raw.toString('utf8'))).success;
+      return raw && z.object({ account_id: z.string().regex(/^\w+$/) }).parse(JSON.parse(raw.toString('utf8'))).account_id;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -173,6 +182,34 @@ export class Legendary {
     const offline = await attempt(['--offline']);
     if (!offline) throw new AppError('unavailable', 'Epic Games support could not start this game.', true);
     return offline;
+  }
+
+  /** Names of the saves in the cloud. */
+  async cloudSaves(id: string, signal: AbortSignal): Promise<string[]> {
+    const { code, stdout } = await this.exec(['list-saves', id], { signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]) });
+    signal.throwIfAborted();
+    if (code !== 0 || !stdout.includes('Save games:')) throw new AppError('unavailable', 'Cloud saves could not be reached.', true);
+    return [...stdout.matchAll(/^ \+ (\S+)\.manifest$/gm)].map((match) => match[1]!);
+  }
+
+  /**
+   * Moves the newest save between the cloud and `dir`. Never the game's own folder: legendary
+   * deletes what is there before downloading, and ignores most errors.
+   */
+  async transferSave(id: string, direction: 'upload' | 'download', dir: string, signal: AbortSignal): Promise<void> {
+    const args = direction === 'upload' ? ['--skip-download', '--force-upload', '--disable-filters'] : ['--skip-upload', '--force-download'];
+    // Setting the folder fails while another game installs, so only do it when needed.
+    if ((await this.installed())[id]?.save_path !== dir) args.push('--save-path', dir);
+    const lines: string[] = [];
+    const { code } = await this.exec(['-y', 'sync-saves', id, ...args], {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]),
+      onLine: (line) => lines.push(line),
+    });
+    signal.throwIfAborted();
+    const finished = lines.some((line) => /Finished uploading savegame|Successfully completed savegame download/.test(line));
+    if (code !== 0 || !finished || lines.some((line) => /\b(ERROR|CRITICAL|FATAL)\b|may be incomplete/.test(line))) {
+      throw new AppError('unavailable', direction === 'upload' ? 'The save could not be uploaded.' : 'The cloud save could not be downloaded.', true);
+    }
   }
 
   /** Drops legendary's resume data for an unfinished download. */

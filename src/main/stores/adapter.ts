@@ -1,3 +1,4 @@
+import type { SaveSource } from '../saves/source';
 import type { ArtworkUrls } from '../artwork/images';
 import type { AuthStep, Game, GameRef, InstallInfo, StoreCapabilities, StoreId, StoreStatus } from '../../shared/domain';
 
@@ -6,6 +7,8 @@ export interface JobContext {
   /** 0..1 */
   progress(value: number): void;
   log(line: string): void;
+  /** Says what a long step is doing. */
+  stage?(text: string | undefined): void;
 }
 
 export interface InstalledGame extends Game {
@@ -49,6 +52,8 @@ export interface StoreAdapter {
   discard?(ref: GameRef): Promise<void>;
   uninstall(ref: GameRef, ctx: JobContext): Promise<void>;
   launch(ref: GameRef, ctx: JobContext): Promise<LaunchResult>;
+  /** Null when the game has no cloud saves or is not installed. */
+  saves?(ref: GameRef): Promise<SaveSource | null>;
   /** Only for stores that run a Windows client in a Proton prefix. */
   setup?: { install(ctx: JobContext): Promise<void>; repair(ctx: JobContext): Promise<void> };
 }

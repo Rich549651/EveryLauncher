@@ -50,6 +50,25 @@ export class Proton {
     }
   }
 
+  /** Kept when a game is uninstalled, because it can hold saved games. */
+  prefix(store: string, id: string): string {
+    return join(this.paths.prefixes, store, id);
+  }
+
+  /** Creates the game's Windows folders without starting anything. Call it within `whileClosed`. */
+  async prepare(store: string, id: string, signal: AbortSignal): Promise<void> {
+    const ready = () => stat(join(this.prefix(store, id), 'user.reg')).then(() => true, () => false);
+    if (await ready()) return;
+    const [tool, proton] = await Promise.all([this.tool(), this.version()]);
+    await this.run(tool, ['createprefix'], { env: this.environment(store, id, proton), signal, graceful: true, discardOutput: true });
+    signal.throwIfAborted();
+    if (!(await ready())) throw new AppError('unavailable', 'Proton could not be set up. Check your internet connection.', true);
+  }
+
+  private environment(store: string, id: string, proton: string): Record<string, string> {
+    return { GAMEID: 'umu-default', STORE: store === 'epic' ? 'egs' : store, WINEPREFIX: this.prefix(store, id), PROTONPATH: proton };
+  }
+
   private async runProgram(program: ProtonLaunch, ctx: JobContext): Promise<number> {
     const { store, id } = program;
     const [tool, proton] = await Promise.all([this.tool(), this.version()]);
@@ -57,15 +76,7 @@ export class Proton {
     const lines: string[] = [];
     const started = Date.now();
     const { code } = await this.run(tool, [program.exe, ...program.args], {
-      env: {
-        ...program.env,
-        GAMEID: 'umu-default',
-        STORE: store === 'epic' ? 'egs' : store,
-        // Kept when a game is uninstalled, because it can hold saved games.
-        WINEPREFIX: join(this.paths.prefixes, store, id),
-        PROTONPATH: proton,
-        STEAM_COMPAT_INSTALL_PATH: program.installPath,
-      },
+      env: { ...program.env, ...this.environment(store, id, proton), STEAM_COMPAT_INSTALL_PATH: program.installPath },
       cwd: program.cwd,
       signal: ctx.signal,
       graceful: true,

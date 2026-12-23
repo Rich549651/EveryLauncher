@@ -1,13 +1,14 @@
 import { app, BrowserWindow } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { SaveQuestion } from '../shared/domain';
 
 const devUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL'];
 const pageFile = join(import.meta.dirname, '../renderer/index.html');
 export const pageUrl = devUrl ?? pathToFileURL(pageFile).href;
 
-/** With `failure`, shows only that message, for a game that was started from Steam. */
-export function createWindow(failure?: string): BrowserWindow {
+/** `view` replaces the whole interface with one message or question, for a game started from Steam. */
+export function createWindow(view?: { failed: string } | { saves: { title: string; question: SaveQuestion } }): BrowserWindow {
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -27,6 +28,6 @@ export function createWindow(failure?: string): BrowserWindow {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
-  void window.loadURL(failure === undefined ? pageUrl : `${pageUrl}#failed=${encodeURIComponent(failure)}`);
+  void window.loadURL(view ? `${pageUrl}#${encodeURIComponent(JSON.stringify(view))}` : pageUrl);
   return window;
 }

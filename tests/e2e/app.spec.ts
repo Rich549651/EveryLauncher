@@ -108,7 +108,7 @@ test('window is 1280x800 and isolated from Node', async ({ launched: { page } })
   await expect(page.locator('[data-game]')).toHaveCount(24);
   expect(await page.evaluate(() => [innerWidth, innerHeight])).toEqual([1280, 800]);
   expect(await page.evaluate(() => [typeof (globalThis as never)['require'], typeof (globalThis as never)['process']])).toEqual(['undefined', 'undefined']);
-  const bad = await page.evaluate(() => window.everylauncher.games.launch({ store: 'epic', id: '--evil' }));
+  const bad = await page.evaluate(() => window.everylauncher.games.launch({ ref: { store: 'epic', id: '--evil' } }));
   expect(bad).toMatchObject({ ok: false, error: { code: 'invalid-request' } });
   const sizes = await page.evaluate(() =>
     [...document.querySelectorAll('body *')].filter((el) => el.textContent?.trim() && el.getClientRects().length).map((el) => parseFloat(getComputedStyle(el).fontSize)));

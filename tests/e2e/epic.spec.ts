@@ -208,3 +208,67 @@ test('explains why a game started from Steam cannot run', async ({ epic: { env }
   await page.keyboard.press('Escape').catch(() => {}); // the window is gone before the key is released
   await closed;
 });
+
+test('asks which save to keep, in the app and when started from Steam', async ({ epic: { app, page, root, env } }) => {
+  const login = await openLogin(app, page);
+  await login.getByRole('link', { name: 'Log in' }).click();
+  await expect(page.getByRole('region', { name: 'Epic Games' })).toContainText('Ready');
+  await page.evaluate(() => window.everylauncher.games.install({ ref: { store: 'epic', id: 'abc' }, location: 'internal' }));
+  await expect.poll(() => readFile(join(root, 'data/epic/installed.json'), 'utf8').catch(() => '')).toContain('abc');
+  const device = join(root, 'data/prefixes/epic/abc/drive_c/users/steamuser/AppData/LocalLow/Apple/test');
+  const cloud = join(root, 'data/epic/cloud/abc');
+  await mkdir(device, { recursive: true });
+  await mkdir(join(cloud, '2020.01.01-00.00.00'), { recursive: true });
+  await writeFile(join(device, 'slot1.sav'), 'mine');
+  await writeFile(join(cloud, '2020.01.01-00.00.00/slot1.sav'), 'theirs');
+  const game = join(root, 'games/Epic/Apple Test');
+  const launched = () => readFile(join(game, 'launched.json')).then(() => true, () => false);
+
+  await page.keyboard.press('q');
+  await page.locator('[data-game="epic:abc"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('· Cloud saves')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  const question = page.getByRole('dialog', { name: 'Which Apple Test save do you want to keep?' });
+  await expect(question.getByRole('button', { name: 'Do not play' })).toBeFocused();
+  for (const name of [/Play without syncing/, /Use the cloud save/, /Keep the save on this device/]) {
+    await page.keyboard.press('ArrowUp');
+    await expect(question.getByRole('button', { name })).toBeFocused();
+  }
+  await shot(page, 'epic-save-question');
+  await page.keyboard.press('Escape');
+  await expect(question).toHaveCount(0);
+  expect(await launched()).toBe(false);
+
+  const direct = await _electron.launch({ args: [...HEADLESS, '.', '--run', 'epic:abc'], env });
+  const closed = direct.waitForEvent('close');
+  const asked = await direct.firstWindow();
+  await expect(asked.getByRole('button', { name: 'Do not play' })).toBeFocused();
+  await shot(asked, 'run-save-question');
+  await asked.keyboard.press('ArrowUp');
+  await asked.keyboard.press('ArrowUp');
+  await expect(asked.getByRole('button', { name: /Use the cloud save/ })).toBeFocused();
+  await asked.keyboard.press('Enter').catch(() => {}); // the window closes at once
+  await expect.poll(launched).toBe(true);
+  expect(direct.windows()).toHaveLength(0);
+  expect(await readFile(join(device, 'slot1.sav'), 'utf8')).toBe('theirs');
+  await writeFile(join(device, 'slot1.sav'), 'progress');
+  await writeFile(join(game, 'quit'), '');
+  await closed;
+  const versions = (await readdir(cloud)).sort();
+  expect(versions).toHaveLength(2);
+  expect(await readFile(join(cloud, versions[1]!, 'slot1.sav'), 'utf8')).toBe('progress');
+
+  // Playing from the app syncs by itself afterwards.
+  await rm(join(game, 'launched.json'));
+  await rm(join(game, 'quit'));
+  await page.getByRole('button', { name: 'Play', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(launched).toBe(true);
+  await writeFile(join(device, 'slot1.sav'), 'more');
+  await writeFile(join(game, 'quit'), '');
+  await expect(page.getByRole('status')).toContainText('save sync finished');
+  const last = (await readdir(cloud)).sort().at(-1)!;
+  expect(await readFile(join(cloud, last, 'slot1.sav'), 'utf8')).toBe('more');
+});

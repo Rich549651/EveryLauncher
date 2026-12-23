@@ -10,6 +10,8 @@ const store = z.enum(STORE_IDS);
 /** Strict: ids become process arguments later, so no leading dash, spaces or path separators. */
 export const gameRefSchema = z.strictObject({ store, id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/) });
 
+const withSaves = z.strictObject({ ref: gameRefSchema, saves: z.enum(['device', 'cloud', 'skip']).optional() });
+
 /** Request schemas. Main validates every payload against these. */
 export const requests = {
   'stores:list': none,
@@ -30,7 +32,8 @@ export const requests = {
   'games:update': gameRefSchema,
   'games:discard': gameRefSchema,
   'games:uninstall': gameRefSchema,
-  'games:launch': gameRefSchema,
+  'games:launch': withSaves,
+  'games:syncSaves': withSaves,
   'jobs:list': none,
   'jobs:cancel': z.uuid(),
   'steam:accounts': none,
@@ -41,6 +44,8 @@ export const requests = {
   'settings:get': none,
   'settings:setArtworkKey': z.string().trim().max(256),
   'app:info': none,
+  /** Answers the question shown when a game was started from Steam. */
+  'app:answer': z.enum(['device', 'cloud', 'skip', 'retry']),
   'app:quit': none,
 } as const;
 
@@ -66,6 +71,7 @@ export interface Responses {
   'games:discard': void;
   'games:uninstall': string;
   'games:launch': string;
+  'games:syncSaves': string;
   'jobs:list': Job[];
   'jobs:cancel': void;
   'steam:accounts': SteamAccounts;
@@ -76,6 +82,7 @@ export interface Responses {
   'settings:get': Settings;
   'settings:setArtworkKey': Settings;
   'app:info': AppInfo;
+  'app:answer': void;
   'app:quit': void;
 }
 
@@ -106,6 +113,7 @@ export interface EveryLauncherApi {
     discard: Call<'games:discard'>;
     uninstall: Call<'games:uninstall'>;
     launch: Call<'games:launch'>;
+    syncSaves: Call<'games:syncSaves'>;
   };
   jobs: {
     list: Call<'jobs:list'>;
@@ -122,5 +130,5 @@ export interface EveryLauncherApi {
   };
   /** The artwork key is write-only: the renderer only learns whether one is set. */
   settings: { get: Call<'settings:get'>; setArtworkKey: Call<'settings:setArtworkKey'> };
-  app: { info: Call<'app:info'>; quit: Call<'app:quit'> };
+  app: { info: Call<'app:info'>; answer: Call<'app:answer'>; quit: Call<'app:quit'> };
 }

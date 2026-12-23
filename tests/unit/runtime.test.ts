@@ -66,7 +66,7 @@ it('lists only ready stores and rejects unsafe ids', async () => {
   expect(games).toHaveLength(24);
   expect(new Set(games.map((g) => g.ref.store))).toEqual(new Set(['epic']));
   for (const id of ['--help', '../x', 'a b', '', 'a;b']) {
-    expect(requests['games:launch'].safeParse({ store: 'epic', id }).success).toBe(false);
+    expect(requests['games:launch'].safeParse({ ref: { store: 'epic', id } }).success).toBe(false);
   }
-  expect(requests['games:launch'].safeParse({ store: 'steam', id: 'a' }).success).toBe(false);
+  expect(requests['games:launch'].safeParse({ ref: { store: 'steam', id: 'a' } }).success).toBe(false);
 });
