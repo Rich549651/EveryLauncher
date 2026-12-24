@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { AppError } from '../errors';
 import type { JobContext } from '../stores/adapter';
@@ -8,6 +8,7 @@ import type { Runner } from './spawn';
 
 /** Older versions lack fixes that current games and umu rely on. */
 const OLDEST_MAJOR = 9;
+const OLDEST_CLIENT_MAJOR = 11;
 const QUICK_EXIT_MS = 20_000;
 const LOG_LINES = 400;
 
@@ -28,6 +29,8 @@ export class Proton {
     private readonly paths: { steamRoot: string; prefixes: string; logs: string },
     private readonly tool: () => Promise<string>,
     private readonly run: Runner,
+    /** Called before a program that opens a window. */
+    private readonly beforeWindow: () => Promise<void> = async () => {},
   ) {}
 
   /** Resolves when the program has closed. */
@@ -36,8 +39,8 @@ export class Proton {
   }
 
   /** For changing a game's files: refuses while it runs, and keeps it from starting meanwhile. */
-  whileClosed<T>(store: string, id: string, work: () => Promise<T>): Promise<T> {
-    return this.locked(store, id, 'Close the game first.', work);
+  whileClosed<T>(store: string, id: string, work: () => Promise<T>, busy = 'Close the game first.'): Promise<T> {
+    return this.locked(store, id, busy, work);
   }
 
   /** The game may also have been started from its Steam shortcut, in another process. */
@@ -72,6 +75,62 @@ export class Proton {
     return code;
   }
 
+  /**
+   * Runs a store's own Windows client until `until` resolves, then closes everything in its prefix:
+   * these clients leave programs behind that never end. Call it within `whileClosed`.
+   */
+  async runClient(store: string, exe: string, args: readonly string[], until: (signal: AbortSignal) => Promise<void>, signal: AbortSignal, installPath?: string): Promise<void> {
+    const [tool, proton] = await Promise.all([this.tool(), this.clientVersion()]);
+    signal.throwIfAborted();
+    await mkdir(this.prefix(store, 'client'), { recursive: true, mode: 0o700 });
+    const done = new AbortController();
+    const ended = new AbortController();
+    let failure: unknown;
+    const watching = until(ended.signal).then(
+      () => done.abort(),
+      (error: unknown) => {
+        if (!ended.signal.aborted) failure = error;
+        done.abort();
+      },
+    );
+    const log = this.log();
+    await this.beforeWindow();
+    try {
+      const { code } = await this.run(tool, [exe, ...args], {
+        env: { ...this.environment(store, 'client', proton), ...(installPath && { STEAM_COMPAT_INSTALL_PATH: installPath }) },
+        cwd: this.prefix(store, 'client'),
+        signal: AbortSignal.any([signal, done.signal]),
+        graceful: true,
+        discardOutput: true,
+        onLine: log.add,
+      });
+      await log.save(join(this.paths.logs, `${store}-client.log`), code);
+    } finally {
+      ended.abort();
+      await watching;
+    }
+    signal.throwIfAborted();
+    if (failure) throw failure;
+    if (!done.signal.aborted) log.check();
+  }
+
+  /** Keeps the last lines of what a program reports. */
+  private log() {
+    const lines: string[] = [];
+    return {
+      add: (line: string) => {
+        lines.push(line);
+        if (lines.length > LOG_LINES) lines.shift();
+      },
+      save: (file: string, code: number) => atomicWrite(file, `${lines.join('\n')}\nexit code ${code}\n`).catch(() => {}),
+      check: () => {
+        if (lines.some((line) => line.includes('internet connection is required'))) {
+          throw new AppError('unavailable', 'Connect to the internet once so Proton can be set up.', true);
+        }
+      },
+    };
+  }
+
   private environment(store: string, id: string, proton: string): Record<string, string> {
     return { GAMEID: 'umu-default', STORE: store === 'epic' ? 'egs' : store, WINEPREFIX: this.prefix(store, id), PROTONPATH: proton };
   }
@@ -80,7 +139,8 @@ export class Proton {
     const { store, id } = program;
     const [tool, proton] = await Promise.all([this.tool(), this.version()]);
     ctx.signal.throwIfAborted();
-    const lines: string[] = [];
+    const log = this.log();
+    await this.beforeWindow();
     const started = Date.now();
     const { code } = await this.run(tool, [program.exe, ...program.args], {
       env: { ...program.env, ...this.environment(store, id, proton), STEAM_COMPAT_INSTALL_PATH: program.installPath },
@@ -88,19 +148,30 @@ export class Proton {
       signal: ctx.signal,
       graceful: true,
       discardOutput: true,
-      onLine: (line) => {
-        lines.push(line);
-        if (lines.length > LOG_LINES) lines.shift();
-      },
+      onLine: log.add,
     });
-    await atomicWrite(join(this.paths.logs, `${store}-${id}.log`), `${lines.join('\n')}\nexit code ${code}\n`).catch(() => {});
+    await log.save(join(this.paths.logs, `${store}-${id}.log`), code);
     ctx.signal.throwIfAborted();
-    if (lines.some((line) => line.includes('internet connection is required'))) {
-      throw new AppError('unavailable', 'Connect to the internet once so Proton can be set up.', true);
-    }
+    log.check();
     // Games often return an error code on a normal exit, so only a quick one counts as a failure.
     if (code !== 0 && Date.now() - started < QUICK_EXIT_MS) throw new AppError('unavailable', 'The game closed while it was starting.', true);
     return code;
+  }
+
+  /**
+   * Store clients need Valve's Proton 11 or newer: the EA App's installer fails with GE-Proton10-25.
+   * Without one, umu downloads the latest GE-Proton.
+   */
+  private async clientVersion(): Promise<string> {
+    const dir = join(this.paths.steamRoot, 'steamapps/common');
+    const released = (await readdir(dir).catch(() => []))
+      .map((name) => ({ name, major: Number(/^Proton (\d+)\.\d+$/.exec(name)?.[1]) }))
+      .filter(({ major }) => major >= OLDEST_CLIENT_MAJOR)
+      .sort((a, b) => b.major - a.major);
+    for (const name of [...released.map((p) => p.name), 'Proton - Experimental']) {
+      if (await stat(join(dir, name, 'toolmanifest.vdf')).then(() => true, () => false)) return join(dir, name);
+    }
+    return 'GE-Proton';
   }
 
   /** The newest GE-Proton already installed, or the name that makes umu download the latest one. */

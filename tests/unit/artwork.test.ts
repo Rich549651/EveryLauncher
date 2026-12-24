@@ -66,7 +66,7 @@ it('describes games, remembers it, and keeps working offline', async () => {
   };
   let status = 200;
   const get = vi.fn(async (...request: unknown[]) => reply(request.length ? answer : {}, status));
-  const make = () => new Details(join(dir, 'details'), 'https://db', get as unknown as typeof fetch, 1);
+  const make = () => new Details(join(dir, 'details'), 'https://db', null, get as unknown as typeof fetch, 1);
   const ref = { store: 'epic' as const, id: 'a:b' };
   const [found] = await Promise.all([make().find(ref)]);
   expect(get.mock.calls).toEqual([['https://db/platforms/epic/external_releases/a%3Ab', expect.anything()]]);
@@ -87,6 +87,19 @@ it('describes games, remembers it, and keeps working offline', async () => {
   expect((await make().find({ store: 'epic', id: 'second try' })).score).toBe(86);
   status = 404;
   expect(await make().find({ store: 'epic', id: 'unknown' })).toMatchObject({ shots: [], genres: [] });
+});
+
+it('finds games by title when the database does not know their id', async () => {
+  const get = vi.fn(async (url: string) =>
+    reply(url.startsWith('https://s?') ? { items: [{ id: 7, type: 'app', name: 'My Game™' }] } : { summary: { '*': 'Hello' }, game: { vertical_cover: { url_format: 'https://i/c{formatter}.{ext}' } } }));
+  const titles: Record<string, string | undefined> = { a: 'My Game', b: 'Another' };
+  const details = new Details(join(dir, 'titles'), 'https://db', { title: async ({ id }) => titles[id], search: 'https://s' }, get as unknown as typeof fetch, 1);
+  expect(await details.find({ store: 'ea', id: 'a' })).toMatchObject({ description: 'Hello', cover: 'https://i/c.jpg' });
+  expect(get.mock.calls[1]![0]).toBe('https://db/platforms/steam/external_releases/7');
+  expect((await details.find({ store: 'ea', id: 'b' })).description).toBeUndefined();
+  expect(get).toHaveBeenCalledTimes(3);
+  await details.find({ store: 'gog', id: 'c' });
+  expect(get.mock.calls[3]![0]).toBe('https://db/platforms/gog/external_releases/c');
 });
 
 describe('Steam artwork', () => {

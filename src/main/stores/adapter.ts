@@ -55,5 +55,10 @@ export interface StoreAdapter {
   /** Null when the game has no cloud saves or is not installed. */
   saves?(ref: GameRef): Promise<SaveSource | null>;
   /** Only for stores that run a Windows client in a Proton prefix. */
-  setup?: { install(ctx: JobContext): Promise<void>; repair(ctx: JobContext): Promise<void> };
+  setup?: {
+    install(ctx: JobContext): Promise<void>;
+    repair(ctx: JobContext): Promise<void>;
+    /** Shows the client, and resolves when it has closed. */
+    open(ctx: JobContext): Promise<void>;
+  };
 }

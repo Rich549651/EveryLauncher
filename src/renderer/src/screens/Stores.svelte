@@ -62,25 +62,27 @@
         <div>
           <h2>{store.name}</h2>
           <p class="muted">
-            {job ? 'Working' : STATE[store.status.state]}{store.status.message ? `. ${store.status.message}` : ''}
+            {job?.kind === 'open' ? 'Open. Move the mouse with the right trackpad or stick, click with R2, and press X for the keyboard' : job ? (job.stage ?? 'Working') : STATE[store.status.state]}{store.status.message ? `. ${store.status.message}` : ''}
             {#if store.demo}· Demo data{/if}
           </p>
         </div>
-        <div class="row">
+        <div class="row" data-group>
           {#if job}
-            <Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>Cancel</Button>
+            <Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>{job.kind === 'open' ? `Close ${store.clientName}` : 'Cancel'}</Button>
           {:else}
+            {#if store.capabilities.install === 'via-launcher' && store.status.state !== 'needs-setup'}
+              <Button onclick={() => app.attempt(api.stores.repair(store.id))}>Repair {store.clientName}</Button>
+            {/if}
             {#if store.status.state === 'needs-setup'}
               <Button variant="primary" onclick={() => app.attempt(api.stores.setup(store.id))}>Set up {store.clientName}</Button>
             {:else if store.status.state === 'signed-out'}
               <Button variant="primary" onclick={() => begin(store)}>{preparing && store.capabilities.ownedLibrary ? 'Getting ready' : 'Sign in'}</Button>
+            {:else if store.status.state === 'ready' && store.capabilities.install === 'via-launcher'}
+              <Button variant="primary" onclick={() => app.attempt(api.stores.open(store.id))}>Open {store.clientName}</Button>
             {:else if store.status.state === 'ready'}
               <Button onclick={() => signOut(store)}>Sign out</Button>
             {:else}
               <Button onclick={() => app.reload()}>Check again</Button>
-            {/if}
-            {#if store.capabilities.install === 'via-launcher' && store.status.state !== 'needs-setup'}
-              <Button onclick={() => app.attempt(api.stores.repair(store.id))}>Repair {store.clientName}</Button>
             {/if}
           {/if}
         </div>

@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { GameDetails, GameRef, StoreId } from '../../shared/domain';
 import { AppError } from '../errors';
+import { findOnSteam } from './steam-store';
 import { atomicWrite, readIfExists } from '../runtime/fs';
 
 const TIMEOUT = 8_000;
@@ -23,6 +24,7 @@ const savedSchema = z.object({
   released: z.string().optional(),
   score: z.number().optional(),
   hero: z.string().optional(),
+  cover: z.string().optional(),
   shots: z.array(z.object({ small: z.string(), full: z.string() })),
 });
 export type SavedDetails = z.infer<typeof savedSchema>;
@@ -41,6 +43,7 @@ const answerSchema = z.object({
     first_release_date: z.string().nullish().catch(null),
     aggregated_rating: z.number().nullish().catch(null),
     background: picture,
+    vertical_cover: picture,
     screenshots: z.array(z.object({ url_format: z.string() })).nullish().catch(null),
   }),
 });
@@ -57,7 +60,7 @@ function shorten(text: string): string {
 
 /**
  * Descriptions and screenshots from GOG's public games database, which also knows the games of
- * other stores. It is only told which game, never who is asking.
+ * other stores. It and Steam's search are only told which game, never who is asking.
  */
 export class Details {
   private readonly pending = new Map<string, Promise<SavedDetails>>();
@@ -65,6 +68,8 @@ export class Details {
   constructor(
     private readonly dir: string,
     private readonly server: string,
+    /** For stores whose ids the database does not know: those games are found by their title. */
+    private readonly byTitle: { title: (ref: GameRef) => Promise<string | undefined>; search: string } | null = null,
     private readonly get: typeof fetch = fetch,
     private readonly pause = 1000,
   ) {}
@@ -113,10 +118,19 @@ export class Details {
     }
   }
 
-  private async fetch({ store, id }: GameRef): Promise<SavedDetails> {
+  private async release(ref: GameRef): Promise<string | null> {
+    const title = await this.byTitle?.title(ref);
+    if (!title) return `${ref.store}/external_releases/${encodeURIComponent(ref.id)}`;
+    const steam = await findOnSteam(title, (url) => this.ask(url), this.byTitle!.search);
+    return steam && `steam/external_releases/${steam}`;
+  }
+
+  private async fetch(ref: GameRef): Promise<SavedDetails> {
     const nothing = { at: Date.now(), developers: [], publishers: [], genres: [], modes: [], shots: [] };
     try {
-      const response = await this.ask(`${this.server}/platforms/${store}/external_releases/${encodeURIComponent(id)}`);
+      const release = await this.release(ref);
+      if (!release) return nothing;
+      const response = await this.ask(`${this.server}/platforms/${release}`);
       if (response.status === 404) return nothing;
       const { summary, game } = answerSchema.parse(await response.json());
       const description = english(summary) || english(game.summary);
@@ -130,6 +144,7 @@ export class Details {
         ...(game.first_release_date && { released: game.first_release_date.slice(0, 10) }),
         ...(game.aggregated_rating && { score: Math.round(game.aggregated_rating) }),
         ...(game.background && { hero: sized(game.background.url_format, '_1600') }),
+        ...(game.vertical_cover && { cover: sized(game.vertical_cover.url_format, '') }),
         shots: (game.screenshots ?? []).slice(0, MAX_SHOTS).map(({ url_format }) => ({ small: sized(url_format, '_ggvgm_2x'), full: sized(url_format, '') })),
       };
     } catch {

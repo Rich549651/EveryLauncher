@@ -18,6 +18,7 @@ export function resolvePaths(env: NodeJS.ProcessEnv, home = homedir()) {
     gogLibrary: join(data, 'state/gog-library.json'),
     gogPartials: join(data, 'state/gog-partials.json'),
     gogArtwork: join(data, 'state/gog-artwork.json'),
+    eaDownloads: join(data, 'ea'),
     amazonConfig: join(data, 'amazon'),
     amazonInstalled: join(data, 'state/amazon-installed.json'),
     amazonLibrary: join(data, 'state/amazon-library.json'),

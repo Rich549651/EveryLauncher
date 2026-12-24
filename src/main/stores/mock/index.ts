@@ -43,12 +43,9 @@ function mockStore(config: MockConfig): StoreAdapter {
     capabilities: config.capabilities,
     getStatus: async () => ({ state }),
     auth: {
-      begin: async () =>
-        usesPrefix
-          ? { kind: 'launcher-window', instructions: `${config.clientName} would open here. Sign in there, then continue.` }
-          : { kind: 'code', instructions: 'A browser would open here. Demo mode accepts any code.' },
+      begin: async () => ({ kind: 'code', instructions: 'A browser would open here. Demo mode accepts any code.' }),
       complete: async ({ code }) => {
-        if (!usesPrefix && !code) throw new AppError('invalid-request', 'Enter the code first.');
+        if (!code) throw new AppError('invalid-request', 'Enter the code first.');
         state = 'ready';
         return { state };
       },
@@ -78,9 +75,10 @@ function mockStore(config: MockConfig): StoreAdapter {
       setup: {
         install: async (ctx) => {
           await work(ctx, 10);
-          state = 'signed-out';
+          state = 'ready';
         },
         repair: (ctx) => work(ctx, 10),
+        open: (ctx) => work(ctx, 10),
       },
     }),
   };
@@ -108,7 +106,7 @@ export function createMockStores(epicState: StoreState = 'ready'): StoreAdapter[
       titles: ['Rally Horizon Zero-Six', 'Salt Division', 'Stadium Legends', 'Tundra Protocol', 'Umbra Squad', 'Velvet Racers', 'Wardens of Aeon', 'Zephyr League'],
     }),
     mockStore({
-      id: 'ubisoft', name: 'Ubisoft', clientName: 'Ubisoft Connect', initial: 'signed-out', capabilities: viaLauncher,
+      id: 'ubisoft', name: 'Ubisoft', clientName: 'Ubisoft Connect', initial: 'needs-setup', capabilities: viaLauncher,
       titles: ['Atlas of Thieves', 'Banner & Blade', 'Crescent Outpost', 'Dune Cartographer', 'Fable Harbor', 'Midnight Parkour', 'Siegeworks', 'The Ninth Province'],
     }),
   ];

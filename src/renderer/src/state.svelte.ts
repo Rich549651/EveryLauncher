@@ -13,7 +13,7 @@ export type Load<T> = { state: 'loading' } | { state: 'error'; message: string }
 export const sameGame = (a: GameRef | undefined, b: GameRef | undefined) => !!a && !!b && a.store === b.store && a.id === b.id;
 
 const ENDED = { done: 'finished', failed: 'failed', cancelled: 'cancelled', running: '' } as const;
-export const KIND = { install: 'Install', update: 'Update', uninstall: 'Uninstall', launch: 'Launch', setup: 'Setup', repair: 'Repair', sync: 'Save sync' } as const;
+export const KIND = { install: 'Install', update: 'Update', uninstall: 'Uninstall', launch: 'Launch', setup: 'Setup', repair: 'Repair', open: 'Open', sync: 'Save sync' } as const;
 
 class AppState {
   stores = $state.raw<Load<StoreInfo[]>>({ state: 'loading' });
@@ -82,7 +82,7 @@ class AppState {
       this.jobs = jobs;
       if (ended.length === 0) return;
       const job = ended[ended.length - 1]!;
-      const closed = job.kind === 'launch' && job.state !== 'failed';
+      const closed = (job.kind === 'launch' || job.kind === 'open') && job.state !== 'failed';
       this.asking = ended.findLast((j) => j.question) ?? this.asking;
       if (!closed && !job.question) this.notify(`${job.label}: ${KIND[job.kind].toLowerCase()} ${ENDED[job.state]}${job.error ? `. ${job.error}` : ''}`);
       void this.reload();
@@ -107,8 +107,8 @@ export function primaryAction(game: Game): { label: string; run: () => unknown }
   const { capabilities, clientName } = store;
   if (game.update === 'unfinished') return { label: 'Finish update', run: () => app.attempt(api.games.update(game.ref)) };
   if (game.installed) return { label: 'Play', run: () => app.attempt(api.games.launch({ ref: game.ref })) };
+  if (capabilities.install === 'via-launcher') return { label: `Open ${clientName} to install`, run: () => app.attempt(api.stores.open(game.ref.store)) };
   const install = () => app.attempt(api.games.install({ ref: game.ref }));
-  if (capabilities.install === 'via-launcher') return { label: `Open ${clientName} to install`, run: install };
   if (game.partial) return { label: 'Resume install', run: install };
   return { label: 'Install', run: () => (app.installing = game) };
 }

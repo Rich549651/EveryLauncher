@@ -82,10 +82,9 @@ export type AuthStep =
   /** The store's own page, shown inside our window. Completing the auth call opens it. */
   | { kind: 'web'; instructions: string }
   | { kind: 'code'; instructions: string }
-  | { kind: 'launcher-window'; instructions: string }
   | { kind: 'done' };
 
-export type JobKind = 'install' | 'update' | 'uninstall' | 'launch' | 'setup' | 'repair' | 'sync';
+export type JobKind = 'install' | 'update' | 'uninstall' | 'launch' | 'setup' | 'repair' | 'open' | 'sync';
 export type JobState = 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface Job {

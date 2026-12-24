@@ -3,13 +3,15 @@ import type { GameRef, JobKind, SaveChoice, SaveQuestion, StoreId, StoreState } 
 import { JOBS_CHANGED } from '../shared/ipc';
 import { Covers } from './artwork/covers';
 import { Details, forPage } from './artwork/details';
-import { downloadImage, onDomain, type ImageFile } from './artwork/images';
+import { downloadImage, onDomain, type ArtworkUrls, type ImageFile } from './artwork/images';
+import { STEAM_SEARCH } from './artwork/steam-store';
 import { SteamGridDb } from './artwork/steamgriddb';
 import { ConfigStore } from './config/store';
 import { AppError } from './errors';
 import { registerIpc, type Handlers } from './ipc/register';
 import { resolvePaths } from './paths';
 import { avoidDoubleTyping } from './runtime/env';
+import { GameMode } from './runtime/game-mode';
 import { JobManager } from './runtime/jobs';
 import { Proton } from './runtime/proton';
 import { Storage } from './runtime/storage';
@@ -24,6 +26,7 @@ import type { StoreAdapter, JobContext } from './stores/adapter';
 import { createAmazonStore } from './stores/amazon';
 import { AmazonApi, AMAZON_ENDPOINTS, type AmazonEndpoints } from './stores/amazon/api';
 import { AmazonClient } from './stores/amazon/client';
+import { createEaStore } from './stores/ea';
 import { createEpicStore } from './stores/epic';
 import { Legendary } from './stores/epic/legendary';
 import { createGogStore } from './stores/gog';
@@ -45,6 +48,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'cover', privileges: { standard:
 
 let window: BrowserWindow | null = null;
 const saves = new SaveSync(paths.saves);
+const gameMode = new GameMode(run);
 /** Set while a question is on screen for a game started from Steam. */
 let answer: ((choice: SaveChoice | 'retry' | null) => void) | undefined;
 
@@ -63,7 +67,7 @@ function crop({ data }: ImageFile, width: number, height: number): Buffer {
   return part.resize({ width, height, quality: 'best' }).toJPEG(90);
 }
 
-/** EA and Ubisoft are still demo stores. EVERYLAUNCHER_DEMO_STATE makes Epic one too, for tests. */
+/** Ubisoft is still a demo store. EVERYLAUNCHER_DEMO_STATE makes Epic one too, for tests. */
 function createStores(): StoreAdapter[] {
   const demo = process.env['EVERYLAUNCHER_DEMO_STATE'] as StoreState | undefined;
   if (demo) return createMockStores(demo);
@@ -76,7 +80,7 @@ function createStores(): StoreAdapter[] {
   const testGogdl = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_GOGDL'];
   const login = (page: typeof EPIC_LOGIN, path = '') =>
     new WebLogin(() => window, page, testLogin ? { start: `${testLogin}${path}/login`, finish: `${testLogin}${path}/redirect` } : undefined);
-  const proton = new Proton(paths, testUmu ? async () => testUmu : () => tools.ensure(UMU), run);
+  const proton = new Proton(paths, testUmu ? async () => testUmu : () => tools.ensure(UMU), run, () => gameMode.showNextWindow());
   const testServer = <T extends Record<string, string>>(endpoints: T, store: string) =>
     testLogin ? (Object.fromEntries(Object.keys(endpoints).map((name) => [name, `${testLogin}/${store}/${name}`])) as T) : undefined;
   const api = new GogApi(testServer<GogEndpoints>(GOG_ENDPOINTS, 'gog'));
@@ -88,12 +92,13 @@ function createStores(): StoreAdapter[] {
       return amazon.signInUrl;
     },
   };
-  const others = createMockStores().filter((store) => store.id !== 'epic');
+  const others = createMockStores().filter((store) => store.id === 'ubisoft');
   const gogdl = new Gogdl(paths.gogConfig, paths.gogInstalled, api, proton, testGogdl ? async () => testGogdl : () => tools.ensure(GOGDL), run);
   return [
     createEpicStore({ legendary, proton, cacheFile: paths.epicLibrary, partialsFile: paths.epicPartials, login: login(EPIC_LOGIN) }),
     createGogStore({ gogdl, api, proton, cacheFile: paths.gogLibrary, partialsFile: paths.gogPartials, artworkFile: paths.gogArtwork, login: login(GOG_LOGIN, '/gog') }),
     createAmazonStore({ client: amazon, proton, cacheFile: paths.amazonLibrary, partialsFile: paths.amazonPartials, login: login(amazonPage, '/amazon') }),
+    createEaStore({ proton, controls: gameMode, downloads: paths.eaDownloads, installer: testLogin && `${testLogin}/ea/installer.exe` }),
     ...others,
   ];
 }
@@ -105,14 +110,25 @@ function createHandlers(stores: StoreRegistry): Handlers {
   const steam = new SteamService({ ...paths, launcher }, config, new Ledger(paths.ledger));
   const artwork = new SteamArtwork(paths.steamRoot, paths.artworkRecords, { download: downloadStoreImage, crop });
   const testLogin = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
-  const details = new Details(paths.details, testLogin ? `${testLogin}/gog/artwork` : GOG_ENDPOINTS.artwork);
-  const heroOf = async (ref: GameRef) => (await details.find(ref)).hero ?? (await stores.get(ref.store).artwork?.(ref))?.wide;
+  const details = new Details(paths.details, testLogin ? `${testLogin}/gog/artwork` : GOG_ENDPOINTS.artwork, {
+    // The games database knows EA's games, but not by the ids found on disk.
+    title: async (ref) => (ref.store === 'ea' ? (await stores.game(ref)).title : undefined),
+    search: testLogin ? `${testLogin}/steam/search` : STEAM_SEARCH,
+  });
+  /** The store's own pictures, or else those from the games database. */
+  const artworkOf = async (ref: GameRef): Promise<ArtworkUrls> => {
+    const { artwork: own } = stores.get(ref.store);
+    if (own) return own(ref);
+    const { cover, hero } = await details.find(ref);
+    return { tall: cover, wide: hero };
+  };
+  const heroOf = async (ref: GameRef) => (await details.find(ref)).hero ?? (await artworkOf(ref)).wide;
   const covers = new Covers(
     paths.covers,
     async (kind, ref, index) => {
       if (kind === 'hero') return heroOf(ref);
       if (kind !== 'art') return (await details.find(ref)).shots[index]?.[kind === 'thumb' ? 'small' : 'full'];
-      const url = (await stores.get(ref.store).artwork?.(ref))?.tall;
+      const url = (await artworkOf(ref)).tall;
       // Epic's originals are huge, and it can resize them to twice the size of a card.
       return url && ref.store === 'epic' ? `${url}?w=360&h=480&resize=1` : url;
     },
@@ -145,11 +161,19 @@ function createHandlers(stores: StoreRegistry): Handlers {
     }
   };
   let startupSync = true;
-  const setupJob = async (kind: 'setup' | 'repair', id: StoreId) => {
+  const setupJob = async (kind: 'setup' | 'repair' | 'open', id: StoreId): Promise<string> => {
     const adapter = stores.get(id);
     const { setup } = adapter;
     if (!setup) throw new AppError('unavailable', `${adapter.name} does not need setup.`);
-    return jobs.start({ kind, label: adapter.clientName, store: id }, kind === 'setup' ? setup.install : setup.repair);
+    let finished = false;
+    const work = async (ctx: JobContext) => {
+      await setup[kind === 'setup' ? 'install' : kind](ctx);
+      finished = !ctx.signal.aborted;
+    };
+    // The next step after setting up is always to sign in, which happens in the client.
+    return jobs.start({ kind, label: adapter.clientName, store: id }, work, () => {
+      if (kind === 'setup' && finished) void setupJob('open', id).catch(() => {});
+    });
   };
 
   return {
@@ -164,6 +188,7 @@ function createHandlers(stores: StoreRegistry): Handlers {
     },
     'stores:setup': (id) => setupJob('setup', id),
     'stores:repair': (id) => setupJob('repair', id),
+    'stores:open': (id) => setupJob('open', id),
     'library:list': async () => steam.mark(await saves.mark(await stores.library(false))),
     'library:refresh': async () => {
       const games = await steam.mark(await saves.mark(await stores.library(true)));
@@ -226,7 +251,7 @@ function createHandlers(stores: StoreRegistry): Handlers {
     'steam:applyArtwork': async (ref) => {
       const [game, shortcut, key] = await Promise.all([stores.game(ref), steam.find(ref), config.artworkKey()]);
       if (!shortcut) throw new AppError('not-found', 'Add this game to Steam first.');
-      const urls = (await stores.get(ref.store).artwork?.(ref)) ?? {};
+      const urls = await artworkOf(ref);
       return artwork.apply({ ...shortcut, title: game.title, urls }, key ? new SteamGridDb(key) : null);
     },
     'settings:get': () => config.settings(),
@@ -314,6 +339,7 @@ async function runGame(ref: GameRef | undefined): Promise<void> {
 app.on('window-all-closed', () => {
   if (!answer) app.quit(); // otherwise the game starts next
 });
+onExit(() => gameMode.endOverrideNow());
 if (requested !== null) {
   void runGame(requested);
 } else if (!app.requestSingleInstanceLock()) {
@@ -323,5 +349,6 @@ if (requested !== null) {
     if (window?.isMinimized()) window.restore();
     window?.focus();
   });
+  void gameMode.endOverride();
   void app.whenReady().then(() => openWindow(new StoreRegistry(createStores())));
 }

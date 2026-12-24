@@ -184,18 +184,16 @@ test('install, cancel, uninstall', async ({ launched: { page } }) => {
   await expect(page.getByRole('button', { name: 'Install', exact: true })).toBeFocused();
 });
 
-test('set up and sign in to a launcher store', async ({ launched: { page } }) => {
+test('set up and open a launcher store', async ({ launched: { page } }) => {
   await expect(page.locator('[data-game]:focus')).toHaveCount(1);
   await press(page, 'e', 'ArrowDown');
   await expect(page.getByRole('button', { name: 'Set up EA App' })).toBeFocused();
   await press(page, 'Enter');
   const ea = page.getByRole('region', { name: 'EA', exact: true });
-  await expect(ea.getByRole('button', { name: 'Sign in' })).toBeVisible();
-  await ea.getByRole('button', { name: 'Sign in' }).focus();
-  await press(page, 'Enter');
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeFocused();
-  await press(page, 'Enter');
+  // Setting up opens the client by itself, to sign in there.
+  await expect(ea.getByRole('button', { name: 'Close EA App' })).toBeVisible();
   await expect(ea).toContainText('Ready');
+  await expect(ea.getByRole('button', { name: 'Open EA App' })).toBeFocused();
   await press(page, 'q');
   await expect(page.locator('[data-game]')).toHaveCount(32);
 });

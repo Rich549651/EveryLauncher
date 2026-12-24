@@ -22,6 +22,8 @@ export const requests = {
   'stores:signOut': store,
   'stores:setup': store,
   'stores:repair': store,
+  /** Shows the store's own client. */
+  'stores:open': store,
   'library:list': none,
   'library:refresh': none,
   'library:get': gameRefSchema,
@@ -62,6 +64,7 @@ export interface Responses {
   'stores:signOut': void;
   'stores:setup': string;
   'stores:repair': string;
+  'stores:open': string;
   'library:list': Game[];
   'library:refresh': Game[];
   'library:get': Game;
@@ -105,6 +108,7 @@ export interface EveryLauncherApi {
     signOut: Call<'stores:signOut'>;
     setup: Call<'stores:setup'>;
     repair: Call<'stores:repair'>;
+    open: Call<'stores:open'>;
   };
   library: { list: Call<'library:list'>; refresh: Call<'library:refresh'>; get: Call<'library:get'>; details: Call<'library:details'> };
   games: {

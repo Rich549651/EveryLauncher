@@ -19,6 +19,7 @@ const api: EveryLauncherApi = {
     signOut: call('stores:signOut'),
     setup: call('stores:setup'),
     repair: call('stores:repair'),
+    open: call('stores:open'),
   },
   library: { list: call('library:list'), refresh: call('library:refresh'), get: call('library:get'), details: call('library:details') },
   games: {

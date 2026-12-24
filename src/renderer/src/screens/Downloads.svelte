@@ -17,11 +17,11 @@
       <section class="panel" aria-label={job.label}>
         <div class="stack">
           <h2>{job.label}</h2>
-          {#if job.state === 'running'}<Progress value={job.progress} label={KIND[job.kind]} />
+          {#if job.state === 'running'}<Progress value={job.progress} label={job.stage ?? (job.kind === 'open' ? 'Open' : KIND[job.kind])} />
           {:else}<p class="muted">{KIND[job.kind]}: {STATE[job.state]}{job.error ? `. ${job.error}` : ''}</p>{/if}
         </div>
         {#if job.state === 'running'}
-          <Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>Cancel</Button>
+          <Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>{job.kind === 'open' ? 'Close' : 'Cancel'}</Button>
         {/if}
       </section>
     {/each}

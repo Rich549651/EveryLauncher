@@ -46,6 +46,10 @@
   }
   onMount(describe);
 
+  function uninstall() {
+    if (store?.capabilities.uninstall === 'via-launcher') void app.attempt(api.stores.open(store.id));
+    else confirming = true;
+  }
   async function addToSteam() {
     if (adding) return;
     adding = true;
@@ -101,7 +105,7 @@
         {#if game.installed && !game.inSteam && store && !store.demo}<Button onclick={addToSteam}>{adding ? 'Adding to Steam' : 'Add to Steam'}</Button>{/if}
         {#if game.installed && game.inSteam}<Button onclick={() => updateArtwork()}>{updating ? 'Updating artwork' : 'Update Steam artwork'}</Button>{/if}
         {#if game.installed && game.cloudSaves === 'waiting'}<Button onclick={() => app.attempt(api.games.syncSaves({ ref: game.ref }))}>Sync saves</Button>{/if}
-        {#if game.installed}<Button onclick={() => (confirming = true)}>{removeLabel}</Button>{/if}
+        {#if game.installed}<Button onclick={uninstall}>{removeLabel}</Button>{/if}
         {#if game.partial}<Button onclick={discard}>Delete partial download</Button>{/if}
         {#if !primary}<Button onclick={onclose}>Back to library</Button>{/if}
       </div>
