@@ -40,7 +40,7 @@ it('maximises a window once, and only while it is in front', async () => {
   const clicks: string[] = [];
   let front = '7';
   let size = [1024, 640];
-  let missed = 1;
+  let missed = 6;
   const run: Runner = async (command, args) => {
     const stdout = (() => {
       if (command === 'xprop') return `GAMESCOPE_FOCUSED_WINDOW(CARDINAL) = ${front}\n`;
@@ -54,7 +54,7 @@ it('maximises a window once, and only while it is in front', async () => {
     return { code: 0, stdout };
   };
   const stop = new AbortController();
-  const wait = () => new Promise((done) => setTimeout(done, 60));
+  const wait = () => new Promise((done) => setTimeout(done, 150));
   const mode = new GameMode(run, { XDG_CURRENT_DESKTOP: 'gamescope' }, undefined, 3);
   size = [520, 720]; // signing in
   const done = mode.keepMaximised({ title: 'EA', minWidth: 900, button: { right: 60, top: 20 } }, stop.signal);
@@ -65,10 +65,10 @@ it('maximises a window once, and only while it is in front', async () => {
   expect(clicks).toEqual([]);
   front = '7';
   await wait();
-  expect(clicks).toEqual(Array(2).fill('mousemove 1092 100 sleep 0.3 click 1'));
+  expect(clicks).toEqual(Array(7).fill('mousemove 1092 100 sleep 0.3 click 1'));
   size = [1024, 640]; // the user's choice
   await wait();
-  expect(clicks).toHaveLength(2);
+  expect(clicks).toHaveLength(7);
   stop.abort();
   await done;
 });

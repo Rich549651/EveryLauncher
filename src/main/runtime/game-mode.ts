@@ -6,7 +6,8 @@ import type { Runner } from './spawn';
 /** Steam's own layout for the desktop: trackpad and right stick as a mouse, X for the keyboard. */
 const DESKTOP_LAYOUT = '413080';
 const TIMEOUT = 5_000;
-const CLICK_TRIES = 3;
+/** The EA App ignores clicks for several seconds after its window appears. */
+const CLICK_TRIES = 20;
 const layoutCommand = (app: string) => ['-ifrunning', `steam://forceinputappid/${app}`];
 
 /** A window that draws its own maximise button. */
