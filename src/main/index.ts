@@ -13,7 +13,7 @@ import { JobManager } from './runtime/jobs';
 import { Proton } from './runtime/proton';
 import { Storage } from './runtime/storage';
 import { run } from './runtime/spawn';
-import { LEGENDARY, ToolManager, UMU } from './runtime/tools';
+import { GOGDL, LEGENDARY, ToolManager, UMU } from './runtime/tools';
 import { SaveQuestionError, SaveSync } from './saves/sync';
 import { SteamArtwork } from './steam/artwork';
 import { Ledger } from './steam/shortcuts/ledger';
@@ -21,9 +21,11 @@ import { SteamService } from './steam/shortcuts/service';
 import { parseRunArgument } from './steam/shortcuts/shim';
 import type { StoreAdapter, JobContext } from './stores/adapter';
 import { createEpicStore } from './stores/epic';
-import { EpicInstalls } from './stores/epic/installs';
 import { Legendary } from './stores/epic/legendary';
-import { EpicLogin } from './stores/epic/login';
+import { createGogStore } from './stores/gog';
+import { GogApi, GOG_ENDPOINTS, type GogEndpoints } from './stores/gog/api';
+import { Gogdl } from './stores/gog/gogdl';
+import { EPIC_LOGIN, GOG_LOGIN, WebLogin } from './stores/login';
 import { createMockStores } from './stores/mock';
 import { StoreRegistry } from './stores/registry';
 import { onExit } from './runtime/exit';
@@ -44,7 +46,7 @@ let answer: ((choice: SaveChoice | 'retry' | null) => void) | undefined;
 
 function downloadStoreImage(url: string): Promise<ImageFile> {
   const test = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
-  return downloadImage(url, (target) => target.origin === test || onDomain('epicgames.com')(target));
+  return downloadImage(url, (target) => target.origin === test || onDomain('epicgames.com', 'gog.com', 'gog-statics.com')(target));
 }
 
 function crop({ data }: ImageFile, width: number, height: number): Buffer {
@@ -67,11 +69,19 @@ function createStores(): StoreAdapter[] {
   const testLogin = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
   const tools = new ToolManager(paths.bin);
   const legendary = new Legendary(paths.epicConfig, testTool ? async () => testTool : () => tools.ensure(LEGENDARY), run);
-  const login = new EpicLogin(() => window, testLogin ? { start: `${testLogin}/login`, finish: `${testLogin}/redirect` } : undefined);
+  const testGogdl = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_GOGDL'];
+  const login = (page: typeof EPIC_LOGIN, path = '') =>
+    new WebLogin(() => window, page, testLogin ? { start: `${testLogin}${path}/login`, finish: `${testLogin}${path}/redirect` } : undefined);
   const proton = new Proton(paths, testUmu ? async () => testUmu : () => tools.ensure(UMU), run);
-  const installs = new EpicInstalls(legendary, paths.epicPartials);
+  const endpoints = testLogin ? (Object.fromEntries(Object.keys(GOG_ENDPOINTS).map((name) => [name, `${testLogin}/gog/${name}`])) as GogEndpoints) : undefined;
+  const api = new GogApi(endpoints);
   const others = createMockStores().filter((store) => store.id !== 'epic');
-  return [createEpicStore({ legendary, installs, proton, cacheFile: paths.epicLibrary, login }), ...others];
+  const gogdl = new Gogdl(paths.gogConfig, paths.gogInstalled, api, proton, testGogdl ? async () => testGogdl : () => tools.ensure(GOGDL), run);
+  return [
+    createEpicStore({ legendary, proton, cacheFile: paths.epicLibrary, partialsFile: paths.epicPartials, login: login(EPIC_LOGIN) }),
+    createGogStore({ gogdl, api, proton, cacheFile: paths.gogLibrary, partialsFile: paths.gogPartials, artworkFile: paths.gogArtwork, login: login(GOG_LOGIN, '/gog') }),
+    ...others,
+  ];
 }
 
 function createHandlers(stores: StoreRegistry): Handlers {
@@ -84,7 +94,8 @@ function createHandlers(stores: StoreRegistry): Handlers {
     paths.covers,
     async (ref) => {
       const url = (await stores.get(ref.store).artwork?.(ref))?.tall;
-      return url && `${url}?w=360&h=480&resize=1`; // twice the size of a card
+      // Epic's originals are huge, and it can resize them to twice the size of a card.
+      return url && ref.store === 'epic' ? `${url}?w=360&h=480&resize=1` : url;
     },
     downloadStoreImage,
   );
@@ -150,12 +161,18 @@ function createHandlers(stores: StoreRegistry): Handlers {
     },
     'games:install': async ({ ref, location }) => {
       const directory = location === undefined ? undefined : await storage.directory(location);
-      return gameJob('install', ref, (adapter, ctx) => adapter.install(ref, { directory }, ctx));
+      return gameJob('install', ref, async (adapter, ctx) => {
+        await adapter.install(ref, { directory }, ctx);
+        const source = await adapter.saves?.(ref);
+        if (source) await saves.afterInstall(ref, source);
+      });
     },
     'games:update': (ref) =>
       gameJob('update', ref, async (adapter, ctx) => {
         if (!adapter.update) throw new AppError('unavailable', 'This store updates games itself.');
-        await adapter.update(ref, ctx);
+        const source = await adapter.saves?.(ref);
+        const update = () => adapter.update!(ref, ctx);
+        await (source ? saves.duringUpdate(ref, source, update) : update());
       }),
     'games:discard': async (ref) => {
       if (jobs.isActive(ref)) throw new AppError('conflict', 'Cancel the download first.');

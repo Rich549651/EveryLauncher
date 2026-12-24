@@ -15,8 +15,9 @@ export interface RunOptions {
   /**
    * For tools with worker processes: stop the whole group as Ctrl+C would, so it can save its
    * progress, and wait for it to exit. The result then resolves; check the signal afterwards.
+   * `leader`: only tell the main process, for tools that stop their workers themselves.
    */
-  graceful?: boolean;
+  graceful?: boolean | 'leader';
   /** For games: ignore stdout, and finish when the program exits even if a helper keeps running. */
   discardOutput?: boolean;
   /** Receives stderr lines, where tools report progress, with secrets already removed. */
@@ -39,20 +40,20 @@ export const run: Runner = (command, args, options = {}) =>
       env: childEnv(process.env, options.env),
       cwd: options.cwd,
       signal: options.graceful ? undefined : options.signal,
-      detached: options.graceful,
+      detached: Boolean(options.graceful),
       shell: false,
       stdio: ['ignore', options.discardOutput ? 'ignore' : 'pipe', 'pipe'],
     });
     let timer: NodeJS.Timeout | undefined;
     const stop = () => {
-      const kill = (signal: NodeJS.Signals) => {
+      const kill = (signal: NodeJS.Signals, group = true) => {
         try {
-          if (child.pid) process.kill(-child.pid, signal);
+          if (child.pid) process.kill(group ? -child.pid : child.pid, signal);
         } catch {
           // already gone
         }
       };
-      kill('SIGINT');
+      kill('SIGINT', options.graceful !== 'leader');
       timer = setTimeout(() => kill('SIGKILL'), STOP_TIMEOUT);
     };
     if (options.graceful) {

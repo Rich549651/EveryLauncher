@@ -1,6 +1,7 @@
-import { readdir } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { utimes } from 'node:fs/promises';
 import { z } from 'zod';
+import { scan } from '../../saves/files';
+import { findFolder, windowsFolders } from '../saves';
 
 /** From Epic's game details. */
 export const saveRulesSchema = z.object({ folder: z.string().min(1), include: z.string().optional(), exclude: z.string().optional() });
@@ -20,34 +21,23 @@ export function saveFilter({ include, exclude }: SaveRules): (path: string) => b
   };
 }
 
-/** Turns Epic's description of the save folder into a path, or null if that is not possible or not safe. */
-export async function saveFolder(template: string, places: { home: string; install: string; account: string }): Promise<string | null> {
-  const known: Record<string, string> = {
-    appdata: join(places.home, 'AppData/Local'),
-    userdir: join(places.home, 'Documents'),
-    usersavedgames: join(places.home, 'Saved Games'),
-    installdir: places.install,
-    epicid: places.account,
-  };
-  const path = join(template.replace(/\\/g, '/').replace(/\{(\w+)\}/g, (all, name: string) => known[name.toLowerCase()] ?? all));
-  if (/[{}%]/.test(path)) return null;
-  for (const [root, isHome] of [[places.install, false], [places.home, true]] as const) {
-    const parts = relative(root, path).split(sep).filter(Boolean);
-    if (parts[0] === '..' || path === root) continue;
-    // Never a shared folder such as Documents or AppData/Local as a whole.
-    if (isHome && parts.length < (parts[0]!.toLowerCase() === 'appdata' ? 3 : 2)) return null;
-    return matchCase(root, parts);
-  }
-  return null;
+export function saveFolder(template: string, places: { home: string; install: string; account: string }): Promise<string | null> {
+  const { local, documents, savedGames } = windowsFolders(places.home);
+  const values = { appdata: local, userdir: documents, usersavedgames: savedGames, installdir: places.install, epicid: places.account };
+  return findFolder(template, /\{(\w+)\}/g, values, places);
 }
 
-/** Windows ignores case, so use folders that exist already. */
-async function matchCase(root: string, parts: readonly string[]): Promise<string> {
-  let path = root;
-  for (const part of parts) {
-    const names = await readdir(path).catch((): string[] => []);
-    const name = names.includes(part) ? part : names.find((n) => n.toLowerCase() === part.toLowerCase());
-    path = join(path, name ?? part);
-  }
-  return path;
+/** Epic names saves after their newest file, so a fresh date makes this one the newest everywhere. */
+export async function stampNewest(transfer: string, versions: readonly string[]): Promise<string> {
+  const newest = Math.max(0, ...versions.map(versionTime).filter((time) => !Number.isNaN(time)));
+  const time = Math.max(Math.floor(Date.now() / 1000) * 1000, newest + 2000);
+  for (const { from } of (await scan(transfer)).files) await utimes(from, time / 1000, time / 1000);
+  return versionName(time);
+}
+
+/** Epic's names are UTC times, as in 2024.01.31-18.05.59. */
+export const versionName = (time: number) => new Date(time).toISOString().slice(0, 19).replace('T', '-').replace(/(\d{4})-(\d\d)-(\d\d)/, '$1.$2.$3').replace(/:/g, '.');
+export function versionTime(name: string): number {
+  const [year, month, day, ...time] = name.split(/[.-]/);
+  return Date.parse(`${year}-${month}-${day}T${time.join(':')}Z`);
 }

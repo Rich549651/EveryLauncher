@@ -8,11 +8,10 @@ import { run } from '../../src/main/runtime/spawn';
 import { Storage } from '../../src/main/runtime/storage';
 import { ToolManager, type Tool } from '../../src/main/runtime/tools';
 import { createEpicStore } from '../../src/main/stores/epic';
-import { EpicInstalls } from '../../src/main/stores/epic/installs';
 import { Legendary } from '../../src/main/stores/epic/legendary';
 
 vi.mock('electron', () => ({}));
-const { readCode } = await import('../../src/main/stores/epic/login');
+const { readCode } = await import('../../src/main/stores/login');
 
 process.env['FAKE_STEP'] = '0.04'; // seconds per 10% of a fake download
 let dir: string;
@@ -23,7 +22,7 @@ const good = 'a'.repeat(32);
 const epic = (code: string | null) => {
   const legendary = new Legendary(join(dir, 'epic'), async () => resolve('tests/fixtures/fake-legendary.py'), run);
   const proton = new Proton({ steamRoot: join(dir, 'steam'), prefixes: join(dir, 'prefixes'), logs: join(dir, 'logs') }, async () => resolve('tests/fixtures/fake-umu.py'), run);
-  return createEpicStore({ legendary, proton, installs: new EpicInstalls(legendary, join(dir, 'partials.json')), cacheFile: join(dir, 'cache.json'), login: { open: async () => code, cancel: () => {} } });
+  return createEpicStore({ legendary, proton, partialsFile: join(dir, 'partials.json'), cacheFile: join(dir, 'cache.json'), login: { open: async () => code, cancel: () => {} } });
 };
 
 it('signs in, lists games safely and signs out', async () => {

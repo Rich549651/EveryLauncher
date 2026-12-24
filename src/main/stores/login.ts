@@ -1,29 +1,53 @@
 import { session, WebContentsView, type BrowserWindow, type Rectangle, type WebContents } from 'electron';
-import { AppError } from '../../errors';
-
-const CLIENT_ID = '34a02cf8f4414e29b15921876da36f9a'; // Epic's public launcher client, as used by legendary
-const REDIRECT = `https://www.epicgames.com/id/api/redirect?clientId=${CLIENT_ID}&responseType=code`;
-const LOGIN = `https://www.epicgames.com/id/login?redirectUrl=${encodeURIComponent(REDIRECT)}`;
+import { AppError } from '../errors';
 
 /** Space the app keeps for its own title row and hint bar. Matches SignIn.svelte. */
 const TOP = 96;
 const BOTTOM = 64;
 
-export interface LoginUrls {
+export interface LoginPage {
+  /** The store's name in messages. */
+  name: string;
   start: string;
+  /** Page the store ends on. */
   finish: string;
+  /** Leaves our name out of the browser description. Never for a page with Cloudflare's check, which fails when that does not match. */
+  hideName?: boolean;
+  /** Finds the one-time code in the final page's address or text. */
+  read(url: URL, text: string): string | null;
 }
+type Urls = Pick<LoginPage, 'start' | 'finish'>;
+
+const EPIC_CLIENT = '34a02cf8f4414e29b15921876da36f9a'; // Epic's public launcher client, as used by legendary
+const EPIC_FINISH = `https://www.epicgames.com/id/api/redirect?clientId=${EPIC_CLIENT}&responseType=code`;
+export const EPIC_LOGIN: LoginPage = {
+  name: 'Epic',
+  start: `https://www.epicgames.com/id/login?redirectUrl=${encodeURIComponent(EPIC_FINISH)}`,
+  finish: EPIC_FINISH,
+  hideName: true,
+  read: (_url, text) => readCode(text),
+};
+
+const GOG_CLIENT = '46899977096215655'; // GOG Galaxy's public client, as used by gogdl
+const GOG_FINISH = 'https://embed.gog.com/on_login_success?origin=client';
+export const GOG_LOGIN: LoginPage = {
+  name: 'GOG',
+  start: `https://auth.gog.com/auth?client_id=${GOG_CLIENT}&redirect_uri=${encodeURIComponent(GOG_FINISH)}&response_type=code&layout=client2`,
+  finish: GOG_FINISH,
+  read: (url) => /^[\w-]{16,512}$/.exec(url.searchParams.get('code') ?? '')?.[0] ?? null,
+};
 
 /**
- * Shows Epic's own sign-in page inside our window. The page gets no preload, no Node and a
+ * Shows a store's own sign-in page inside our window. The page gets no preload, no Node and a
  * throwaway session, and we read nothing from it except the final one-time code.
  */
-export class EpicLogin {
+export class WebLogin {
   private active: { finish: (code: string | null) => void } | undefined;
 
   constructor(
     private readonly window: () => BrowserWindow | null,
-    private readonly urls: LoginUrls = { start: LOGIN, finish: REDIRECT },
+    private readonly page: LoginPage,
+    private readonly urls: Urls = page,
   ) {}
 
   cancel(): void {
@@ -34,13 +58,13 @@ export class EpicLogin {
     const window = this.window();
     if (!window || this.active) return Promise.reject(new AppError('conflict', 'A sign-in is already open.'));
 
-    const store = session.fromPartition('epic-login'); // no "persist:" prefix, so it stays in memory
+    const store = session.fromPartition(`${this.page.name}-login`); // no "persist:" prefix, so it stays in memory
     store.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
     store.on('will-download', (event) => event.preventDefault());
     const webPreferences = { session: store, sandbox: true, contextIsolation: true, nodeIntegration: false };
     const view = new WebContentsView({ webPreferences });
     const { webContents } = view;
-    webContents.setUserAgent(webContents.getUserAgent().replace(/ (EveryLauncher|everylauncher|Electron)\/\S+/g, ''));
+    if (this.page.hideName) webContents.setUserAgent(webContents.getUserAgent().replace(/ (EveryLauncher|everylauncher|Electron)\/\S+/g, ''));
 
     const place = () => {
       const [width = 0, height = 0] = window.getContentSize();
@@ -95,16 +119,16 @@ export class EpicLogin {
         if (url.origin !== finishUrl.origin || url.pathname !== finishUrl.pathname) return;
         void webContents.executeJavaScript('document.body.innerText').then(
           (text: unknown) => {
-            const code = readCode(String(text));
+            const code = this.page.read(url, String(text));
             if (code) this.active?.finish(code);
-            else settle(() => reject(new AppError('unavailable', 'Epic did not return a sign-in code. Try again.', true)));
+            else settle(() => reject(new AppError('unavailable', `${this.page.name} did not return a sign-in code. Try again.`, true)));
           },
-          () => settle(() => reject(new AppError('unavailable', 'The Epic sign-in page could not be read.', true))),
+          () => settle(() => reject(new AppError('unavailable', `The ${this.page.name} sign-in page could not be read.`, true))),
         );
       });
       webContents.on('did-fail-load', (_event, code, _text, _url, isMainFrame) => {
         // -3 is an aborted load, which happens during normal redirects.
-        if (isMainFrame && code !== -3) settle(() => reject(new AppError('unavailable', 'The Epic sign-in page could not be opened.', true)));
+        if (isMainFrame && code !== -3) settle(() => reject(new AppError('unavailable', `The ${this.page.name} sign-in page could not be opened.`, true)));
       });
 
       window.contentView.addChildView(view);

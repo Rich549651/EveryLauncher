@@ -41,7 +41,7 @@ export interface StoreAdapter {
   };
   getLibrary(options: { refresh: boolean }): Promise<Game[]>;
   scanInstalled(): Promise<InstalledGame[]>;
-  /** From saved data only, so it is quick and works offline. */
+  /** Remembered once found, so it works offline. */
   artwork?(ref: GameRef): Promise<ArtworkUrls>;
   /** Sizes for the install prompt. Only for stores with managed installs. */
   installInfo?(ref: GameRef): Promise<InstallInfo>;

@@ -22,6 +22,13 @@ export const LEGENDARY: Tool = {
   sha256: 'dbed33bbe96031e65858233e4badf0a1d401bb6cb0cc995d1237cf3a0c826a45',
 };
 
+export const GOGDL: Tool = {
+  file: 'gogdl-1.4.1',
+  label: 'GOG support',
+  url: 'https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1.4.1/gogdl_linux_x86_64',
+  sha256: '685d550ee0ccc509e368da375822a44226206ffe39c5ed1bb8967014aab3dd2c',
+};
+
 export const UMU: Tool = {
   file: 'umu-run-1.4.4',
   label: 'Windows game support',

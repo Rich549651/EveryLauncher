@@ -1,4 +1,4 @@
-export const STORE_IDS = ['epic', 'ea', 'ubisoft'] as const;
+export const STORE_IDS = ['epic', 'gog', 'ea', 'ubisoft'] as const;
 export type StoreId = (typeof STORE_IDS)[number];
 
 export interface GameRef {

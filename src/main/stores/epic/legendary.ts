@@ -23,7 +23,6 @@ const gameSchema = z.object({
 });
 export type LegendaryGame = z.infer<typeof gameSchema>;
 const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number(), version: z.string(), can_run_offline: z.boolean().optional(), save_path: z.string().nullish() }));
-export type InstalledRecords = z.infer<typeof installedSchema>;
 const infoSchema = z.object({ manifest: z.object({ disk_size: z.number(), download_size: z.number() }) });
 
 const strings = z.array(z.string());
@@ -100,7 +99,7 @@ export class Legendary {
   }
 
   /** Read directly: the format is fixed by the pinned version, and starting legendary takes a second. */
-  async installed(): Promise<InstalledRecords> {
+  async installed(): Promise<z.infer<typeof installedSchema>> {
     const raw = await readIfExists(join(this.configDir, 'installed.json'));
     if (!raw?.length) return {};
     try {

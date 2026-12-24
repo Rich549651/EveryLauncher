@@ -3,44 +3,56 @@ import { copyFile, mkdir, readdir, readFile, rm, stat, utimes } from 'node:fs/pr
 import { dirname, join, relative } from 'node:path';
 import { isErrno } from '../runtime/fs';
 
+/** Where a game keeps its saves, by name. A single folder can have an empty name. */
+export type Folders = Record<string, string>;
+
 export interface SaveFiles {
-  dir: string;
-  /** Relative paths, sorted. */
-  files: string[];
-  /** Same for two folders exactly when their files are the same. */
+  /** Sorted by path. `path` starts with the folder's name, and `from` is where the file is now. */
+  files: { path: string; from: string }[];
+  /** Same for two sets of files exactly when the files are the same. */
   print: string;
   /** When the newest file was changed, in ms. */
   newest: number;
 }
 
-export async function scan(dir: string, matches: (path: string) => boolean = () => true): Promise<SaveFiles> {
-  const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch((error: unknown) => {
-    if (isErrno(error, 'ENOENT')) return [];
-    throw error;
-  });
-  const files = entries.filter((e) => e.isFile()).map((e) => relative(dir, join(e.parentPath, e.name))).filter(matches).sort();
+export async function scan(where: string | Folders, matches: (path: string) => boolean = () => true): Promise<SaveFiles> {
+  const files: SaveFiles['files'] = [];
+  for (const [name, dir] of Object.entries(typeof where === 'string' ? { '': where } : where)) {
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch((error: unknown) => {
+      if (isErrno(error, 'ENOENT')) return [];
+      throw error;
+    });
+    for (const entry of entries) {
+      const from = join(entry.parentPath, entry.name);
+      const path = join(name, relative(dir, from));
+      if (entry.isFile() && matches(path)) files.push({ path, from });
+    }
+  }
+  files.sort((a, b) => (a.path < b.path ? -1 : 1));
   const hash = createHash('sha256');
   let newest = 0;
-  for (const file of files) {
-    const data = await readFile(join(dir, file));
-    hash.update(`${JSON.stringify(file)} ${data.length}\n`).update(data);
-    newest = Math.max(newest, (await stat(join(dir, file))).mtimeMs);
+  for (const { path, from } of files) {
+    const data = await readFile(from);
+    hash.update(`${JSON.stringify(path)} ${data.length}\n`).update(data);
+    newest = Math.max(newest, (await stat(from)).mtimeMs);
   }
-  return { dir, files, print: hash.digest('hex'), newest };
+  return { files, print: hash.digest('hex'), newest };
 }
 
-/** Copies files with their dates, or all with the date `time` in ms. */
-export async function copyFiles({ dir, files }: Pick<SaveFiles, 'dir' | 'files'>, target: string, time?: number): Promise<void> {
-  await mkdir(target, { recursive: true, mode: 0o700 });
-  for (const file of files) {
-    const [from, to] = [join(dir, file), join(target, file)];
+/** Copies files with their dates. Files of a folder that is not in `target` are left out. */
+export async function copyFiles({ files }: Pick<SaveFiles, 'files'>, target: string | Folders): Promise<void> {
+  const folders = Object.entries(typeof target === 'string' ? { '': target } : target);
+  for (const { path, from } of files) {
+    const [name, dir] = folders.find(([folder]) => folder === '' || path.startsWith(`${folder}/`)) ?? [];
+    if (dir === undefined) continue;
+    const to = join(dir, relative(name!, path));
     await mkdir(dirname(to), { recursive: true });
     await copyFile(from, to);
-    const date = new Date(time ?? (await stat(from)).mtimeMs);
-    await utimes(to, date, date);
+    const { mtime } = await stat(from);
+    await utimes(to, mtime, mtime);
   }
 }
 
-export async function removeFiles({ dir, files }: Pick<SaveFiles, 'dir' | 'files'>): Promise<void> {
-  for (const file of files) await rm(join(dir, file), { force: true });
+export async function removeFiles({ files }: Pick<SaveFiles, 'files'>): Promise<void> {
+  for (const { from } of files) await rm(from, { force: true });
 }

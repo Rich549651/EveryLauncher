@@ -42,7 +42,7 @@
 </script>
 
 <dialog aria-label={`Sign in to ${store.name}`} oncancel={(event) => { event.preventDefault(); if (open) cancel(); }} {@attach scope}>
-  <!-- 96px: the store's page is placed directly below this row by main/stores/epic/login.ts. -->
+  <!-- 96px: the store's page is placed directly below this row by main/stores/login.ts. -->
   <header>
     <h1>Sign in to {store.name}</h1>
     <Button onclick={cancel}>{error ? 'Close' : 'Cancel'}</Button>

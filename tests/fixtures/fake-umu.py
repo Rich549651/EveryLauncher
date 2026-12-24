@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Stands in for umu-run: records how it was started, then "plays" until stopped or a file named quit appears."""
-import json, os, signal, sys, time
+import json, os, shutil, signal, sys, time
 if sys.argv[1:] == ['createprefix']:
     os.makedirs(os.environ['WINEPREFIX'] + '/drive_c/users/steamuser/AppData/LocalLow', exist_ok=True)
     open(os.environ['WINEPREFIX'] + '/user.reg', 'w').close()
+    sys.exit(0)
+if sys.argv[1].endswith('scriptinterpreter.exe'):  # GOG's setup tool
+    option = dict(a[1:].split('=', 1) for a in sys.argv[2:] if '=' in a)
+    local = lambda name: option[name].removeprefix('Z:').replace('\\', '/')
+    if os.path.exists('broken'): sys.exit(1)
+    shutil.copytree(f"{local('supportDir')}/{option['ProductId']}/app", local('DIR'), dirs_exist_ok=True)
     sys.exit(0)
 def stop(*_):
     open('stopped', 'w').close()

@@ -1,5 +1,5 @@
 import { readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { AppError } from '../errors';
 import type { JobContext } from '../stores/adapter';
 import { atomicWrite } from './fs';
@@ -63,6 +63,13 @@ export class Proton {
     await this.run(tool, ['createprefix'], { env: this.environment(store, id, proton), signal, graceful: true, discardOutput: true });
     signal.throwIfAborted();
     if (!(await ready())) throw new AppError('unavailable', 'Proton could not be set up. Check your internet connection.', true);
+  }
+
+  /** Runs a helper program for a game and waits for it. Call it within `whileClosed`. */
+  async runTool(store: string, id: string, exe: string, args: readonly string[], signal: AbortSignal): Promise<number> {
+    const [tool, proton] = await Promise.all([this.tool(), this.version()]);
+    const { code } = await this.run(tool, [exe, ...args], { env: this.environment(store, id, proton), cwd: dirname(exe), signal, graceful: true, discardOutput: true });
+    return code;
   }
 
   private environment(store: string, id: string, proton: string): Record<string, string> {

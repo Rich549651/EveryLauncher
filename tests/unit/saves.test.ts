@@ -5,12 +5,11 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { Proton } from '../../src/main/runtime/proton';
 import { run } from '../../src/main/runtime/spawn';
 import { scan } from '../../src/main/saves/files';
-import { SaveSync, versionName, versionTime } from '../../src/main/saves/sync';
+import { SaveSync } from '../../src/main/saves/sync';
 import type { JobContext } from '../../src/main/stores/adapter';
 import { createEpicStore } from '../../src/main/stores/epic';
-import { EpicInstalls } from '../../src/main/stores/epic/installs';
 import { Legendary } from '../../src/main/stores/epic/legendary';
-import { saveFilter, saveFolder } from '../../src/main/stores/epic/saves';
+import { saveFilter, saveFolder, versionName, versionTime } from '../../src/main/stores/epic/saves';
 
 process.env['FAKE_STEP'] = '0';
 const ref = { store: 'epic' as const, id: 'abc' };
@@ -44,7 +43,7 @@ afterEach(() => rm(dir, { recursive: true }));
 async function setup() {
   const legendary = new Legendary(at('epic'), async () => resolve('tests/fixtures/fake-legendary.py'), run);
   const proton = new Proton({ steamRoot: at('steam'), prefixes: at('prefixes'), logs: at('logs') }, async () => resolve('tests/fixtures/fake-umu.py'), run);
-  const store = createEpicStore({ legendary, proton, installs: new EpicInstalls(legendary, at('partials.json')), cacheFile: at('cache.json'), login: { open: async () => 'a'.repeat(32), cancel: () => {} } });
+  const store = createEpicStore({ legendary, proton, partialsFile: at('partials.json'), cacheFile: at('cache.json'), login: { open: async () => 'a'.repeat(32), cancel: () => {} } });
   await store.auth.complete({});
   await store.getLibrary({ refresh: true });
   expect(await store.saves!(ref)).toBeNull(); // not installed
@@ -157,7 +156,7 @@ it('finishes replacing the files after being stopped halfway', async () => {
   await sync.sync(ref, source, undefined, ctx);
   await elsewhere('two');
   let calls = 0;
-  const stopped = { ...source, folder: async () => { if (++calls === 2) throw new Error('killed'); return source.folder(); } };
+  const stopped = { ...source, folders: async () => { if (++calls === 2) throw new Error('killed'); return source.folders(); } };
   await expect(sync.sync(ref, stopped, undefined, ctx)).rejects.toThrow('killed');
   await rm(local('slot1.sav')); // as if it had been deleted already
   await sync.beforePlay(ref, source, 'skip', ctx);
@@ -184,6 +183,41 @@ it('refuses to uninstall a game that would take an unsynced save with it', async
   await flag('offline');
   await sync.beforeUninstall(ref, source, ctx); // kept in the prefix
   await expect(sync.beforeUninstall(ref, { ...source, removedWithGame: true }, ctx)).rejects.toMatchObject({ code: 'unavailable' });
+});
+
+it('does not replace the cloud save with files that came with a new install', async () => {
+  const { source } = await setup();
+  const inside = { ...source, removedWithGame: true };
+  await write(local('slot1.sav'), 'progress');
+  await sync.sync(ref, inside, undefined, ctx);
+  await write(local('slot1.sav'), 'starter'); // uninstalled, then installed again
+  await sync.afterInstall(ref, inside);
+  await sync.beforePlay(ref, inside, undefined, ctx);
+  expect([await saved(), await newest()]).toEqual(['progress', 'progress']);
+
+  // Played offline before the cloud save could be fetched: now it is progress.
+  await write(local('slot1.sav'), 'starter');
+  await sync.afterInstall(ref, inside);
+  await write(local('slot1.sav'), 'new progress');
+  await expect(sync.sync(ref, inside, undefined, ctx)).rejects.toMatchObject({ question: { problem: 'conflict' } });
+});
+
+it('does not upload files that came with the game, and keeps saves through an update', async () => {
+  const { source } = await setup();
+  const inside = { ...source, removedWithGame: true };
+  await write(local('slot1.sav'), 'starter');
+  await sync.afterInstall(ref, inside);
+  for (let i = 0; i < 2; i++) await sync.sync(ref, inside, undefined, ctx);
+  expect(await versions()).toEqual([]);
+  await write(local('slot1.sav'), 'progress');
+  await sync.sync(ref, inside, undefined, ctx);
+  expect(await newest()).toBe('progress');
+  const update = async () => {
+    await write(local('slot1.sav'), 'starter');
+    throw new Error('interrupted');
+  };
+  await expect(sync.duringUpdate(ref, inside, update)).rejects.toThrow('interrupted');
+  expect(await saved()).toBe('progress');
 });
 
 it('does not sync while the game runs', async () => {

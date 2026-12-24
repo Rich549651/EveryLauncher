@@ -15,6 +15,8 @@ const stateSchema = z.object({
   /** Cloud versions and local files when both were last the same. */
   cloud: z.string().optional(),
   local: z.string().optional(),
+  /** Files that came with the game when it was installed. They are not progress. */
+  starter: z.string().optional(),
   /** Played since then, so there may be something to upload. */
   pending: z.boolean().optional(),
   /** `incoming` is complete and is replacing the local files. Holds the matching `cloud` value. */
@@ -69,7 +71,28 @@ export class SaveSync {
   /** For games that keep saves among their own files: nothing may be lost with them. */
   async beforeUninstall(ref: GameRef, source: SaveSource, ctx: JobContext): Promise<void> {
     if (!source.removedWithGame) return;
-    if ((await scan(await source.folder(), source.matches)).files.length > 0) await this.sync(ref, source, undefined, ctx);
+    if ((await scan(await source.folders(), source.matches)).files.length > 0) await this.sync(ref, source, undefined, ctx);
+  }
+
+  /** After installing a game that keeps saves among its own files, and may come with some. */
+  async afterInstall(ref: GameRef, source: SaveSource): Promise<void> {
+    if (!source.removedWithGame) return;
+    await source.exclusive(async () => {
+      const { print: starter } = await scan(await source.folders(), source.matches);
+      await this.writeState(ref, { ...(await this.readState(ref)), cloud: undefined, local: undefined, starter });
+    });
+  }
+
+  /** An update can put the files that came with the game over the saves, so put those back. */
+  async duringUpdate(ref: GameRef, source: SaveSource, update: () => Promise<void>): Promise<void> {
+    const local = source.removedWithGame ? await scan(await source.folders(), source.matches) : undefined;
+    if (!local?.files.length) return update();
+    const backup = await this.backUp(ref, local, 'device');
+    try {
+      await update();
+    } finally {
+      await copyFiles(await scan(backup), await source.folders());
+    }
   }
 
   private async syncNow(ref: GameRef, source: SaveSource, choice: SaveChoice | undefined, ctx: JobContext): Promise<void> {
@@ -78,15 +101,15 @@ export class SaveSync {
     const { signal } = ctx;
     const saved = await this.readState(ref);
     const last = saved.cloud !== undefined && saved.account === source.account ? saved : undefined;
-    const local = await scan(await source.folder(), source.matches);
-    const hasLocal = local.files.length > 0;
+    const local = await scan(await source.folders(), source.matches);
+    const hasLocal = local.files.length > 0 && (last !== undefined || local.print !== saved.starter);
     const versions = await source.versions(signal);
     const cloud = token(versions);
     const upload = () => this.upload(ref, source, local, versions, ctx);
     const settle = () => this.settle(ref, source, cloud, local.print);
 
     if (versions.length === 0) {
-      if (!hasLocal) return settle();
+      if (!hasLocal || (last?.cloud === cloud && last.local === local.print)) return settle();
       const otherAccount = saved.account !== undefined && saved.account !== source.account;
       if (otherAccount && choice !== 'device') throw new SaveQuestionError({ problem: 'conflict', device: local.newest });
       return upload();
@@ -139,26 +162,23 @@ export class SaveSync {
       await this.writeState(ref, {}); // so that this is only reported once
       throw new AppError('bad-file', 'A downloaded save is missing. Your earlier save is in the backups folder.');
     }
-    const folder = await source.folder();
-    await removeFiles(await scan(folder, source.matches));
-    await copyFiles(incoming, folder);
+    const folders = await source.folders();
+    await removeFiles(await scan(folders, source.matches));
+    await copyFiles(incoming, folders);
     await this.writeState(ref, { account: state.account, cloud: state.applying, local: incoming.print });
-    await rm(incoming.dir, { recursive: true, force: true });
+    await rm(this.path(ref, 'incoming'), { recursive: true, force: true });
   }
 
   private async upload(ref: GameRef, source: SaveSource, local: SaveFiles, versions: string[], ctx: JobContext): Promise<void> {
     ctx.stage?.('Uploading saves');
-    // A fresh date makes this the newest version everywhere, even if the save itself is old.
-    const newest = Math.max(0, ...versions.map(versionTime).filter((t) => !Number.isNaN(t)));
-    const time = Math.max(Math.floor(Date.now() / 1000) * 1000, newest + 2000);
     let transfer = await this.emptyTransfer(ref);
-    await copyFiles(local, transfer, time);
-    await source.upload(transfer, ctx.signal);
+    await copyFiles(local, transfer);
+    const uploaded = await source.upload(transfer, versions, ctx.signal);
     // Stores do not reliably report failed uploads, so fetch it back.
     transfer = await this.emptyTransfer(ref);
     await source.download(transfer, ctx.signal);
     if ((await scan(transfer)).print !== local.print) throw new AppError('unavailable', 'The upload could not be confirmed. It will be tried again.', true);
-    await this.settle(ref, source, token([...versions, versionName(time)]), local.print);
+    await this.settle(ref, source, token(uploaded), local.print);
   }
 
   private async settle(ref: GameRef, source: SaveSource, cloud: string, local: string): Promise<void> {
@@ -166,13 +186,14 @@ export class SaveSync {
     await rm(this.path(ref, 'transfer'), { recursive: true, force: true });
   }
 
-  private async backUp(ref: GameRef, files: SaveFiles, origin: 'device' | 'cloud'): Promise<void> {
+  private async backUp(ref: GameRef, files: SaveFiles, origin: 'device' | 'cloud'): Promise<string> {
     const dir = this.path(ref, 'backups');
     const name = `${new Date().toISOString().replace(/:/g, '-')}-${origin}`;
     await copyFiles(files, join(dir, name));
     if ((await scan(join(dir, name))).print !== files.print) throw new AppError('internal', 'Your save could not be backed up, so nothing was changed.', true);
     const old = (await readdir(dir)).sort().slice(0, -KEEP_BACKUPS);
     for (const entry of old) await rm(join(dir, entry), { recursive: true, force: true });
+    return join(dir, name);
   }
 
   private async emptyTransfer(ref: GameRef): Promise<string> {
@@ -202,10 +223,3 @@ export class SaveSync {
 }
 
 const token = (versions: string[]) => [...versions].sort().join(' ');
-
-/** Versions are named by their UTC time, as in 2024.01.31-18.05.59. */
-export const versionName = (time: number) => new Date(time).toISOString().slice(0, 19).replace('T', '-').replace(/(\d{4})-(\d\d)-(\d\d)/, '$1.$2.$3').replace(/:/g, '.');
-export function versionTime(name: string): number {
-  const [year, month, day, ...time] = name.split(/[.-]/);
-  return Date.parse(`${year}-${month}-${day}T${time.join(':')}Z`);
-}

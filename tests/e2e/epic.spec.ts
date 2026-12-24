@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { FakeGog } from '../fixtures/gog-server';
 
 const HEADLESS = ['--ozone-platform=headless', '--ozone-override-screen-size=1280,800'];
 // A real 8x8 picture, so the app has something to decode and crop.
@@ -13,7 +14,9 @@ const test = base.extend<{ code: string; epic: { app: ElectronApplication; page:
   code: [good, { option: true }],
   epic: async ({ code }, use) => {
     const root = await mkdtemp(join(tmpdir(), 'el-epic-'));
-    const server = createServer((request, response) => {
+    const gog = new FakeGog();
+    const server = createServer(async (request, response) => {
+      if (await gog.handle(request, response)) return;
       if (request.url?.includes('.png')) return response.setHeader('content-type', 'image/png').end(picture);
       if (request.url === '/redirect') return response.setHeader('content-type', 'application/json').end(JSON.stringify({ authorizationCode: code }));
       response.setHeader('content-type', 'text/html').end('<title>Fake Epic</title><input autofocus><a href="/redirect">Log in</a>');
@@ -30,6 +33,7 @@ const test = base.extend<{ code: string; epic: { app: ElectronApplication; page:
         EVERYLAUNCHER_GAMES_DIR: join(root, 'games'),
         EVERYLAUNCHER_STEAM_ROOT: join(root, 'steam'),
         EVERYLAUNCHER_TEST_LEGENDARY: resolve('tests/fixtures/fake-legendary.py'),
+        EVERYLAUNCHER_TEST_GOGDL: resolve('tests/fixtures/fake-gogdl.py'),
         EVERYLAUNCHER_TEST_UMU: resolve('tests/fixtures/fake-umu.py'),
         EVERYLAUNCHER_TEST_LOGIN: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     });
@@ -271,4 +275,38 @@ test('asks which save to keep, in the app and when started from Steam', async ({
   await expect(page.getByRole('status')).toContainText('save sync finished');
   const last = (await readdir(cloud)).sort().at(-1)!;
   expect(await readFile(join(cloud, last, 'slot1.sav'), 'utf8')).toBe('more');
+});
+
+test('signs in to GOG, installs and starts a game', async ({ epic: { app, page, root } }) => {
+  await expect(page.getByRole('button', { name: 'Go to Stores' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Sign in' }).first()).toBeFocused();
+  const region = page.getByRole('region', { name: 'GOG' });
+  await page.keyboard.press('ArrowDown');
+  await shot(page, 'stores');
+  await expect(region.getByRole('button', { name: 'Sign in' })).toBeFocused();
+  const opened = app.waitForEvent('window');
+  await page.keyboard.press('Enter');
+  const login = await opened;
+  // GOG's human check rejects a browser that hides what it is.
+  expect(await login.evaluate(() => navigator.userAgent)).toContain('Electron/');
+  await login.getByRole('link', { name: 'Log in' }).click();
+  await expect(region).toContainText('Ready');
+  await page.keyboard.press('q');
+  await expect(page.locator('[data-game]')).toHaveCount(2);
+  await expect.poll(() => page.locator('[data-game="gog:7"] img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(8);
+  await page.locator('[data-game="gog:7"]').focus();
+  await page.keyboard.press('Enter');
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
+  await expect(button('Install')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button(/Internal storage/)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button('Play')).toBeFocused({ timeout: 10_000 });
+  await expect(page.getByText('· Cloud saves')).toBeVisible();
+  await page.keyboard.press('Enter');
+  const bin = join(root, 'games/GOG/Gog Test/Bin');
+  await expect.poll(() => readFile(join(bin, 'launched.json'), 'utf8').catch(() => '')).toContain('my file.conf');
+  await writeFile(join(bin, 'quit'), '');
+  await expect(page.getByRole('status')).toContainText('save sync finished');
 });
