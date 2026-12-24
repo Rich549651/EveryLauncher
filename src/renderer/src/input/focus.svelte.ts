@@ -20,6 +20,8 @@ interface Scope {
   handlers: ScopeHandlers;
   last: HTMLElement | null;
   lastBox: Box | null;
+  /** The `data-group` around it: controls that replace each other. */
+  group: Element | null;
 }
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled)';
@@ -80,8 +82,10 @@ function repair(): void {
   const active = document.activeElement;
   const items = focusables(scope.node);
   if (active instanceof HTMLElement && items.includes(active)) return;
-  const near = scope.lastBox ? pickNearest(scope.lastBox, items.map((el) => el.getBoundingClientRect())) : -1;
-  if (near >= 0) focus(items[near]!);
+  const related = items.filter((el) => scope.group?.contains(el));
+  const choices = related.length > 0 ? related : items;
+  const near = scope.lastBox ? pickNearest(scope.lastBox, choices.map((el) => el.getBoundingClientRect())) : -1;
+  if (near >= 0) focus(choices[near]!);
   else focusStart(scope);
 }
 
@@ -89,12 +93,13 @@ function repair(): void {
 export function focusScope(handlers: ScopeHandlers): Attachment<HTMLElement> {
   return (node) =>
     untrack(() => {
-      const scope: Scope = { node, handlers, last: null, lastBox: null };
+      const scope: Scope = { node, handlers, last: null, lastBox: null, group: null };
       scopes = [...scopes, scope];
       const remember = (event: FocusEvent) => {
         if (top() !== scope) return; // bubbled up from a dialog nested in this scope
         scope.last = event.target as HTMLElement;
         scope.lastBox = scope.last.getBoundingClientRect();
+        scope.group = scope.last.closest('[data-group]');
       };
       node.addEventListener('focusin', remember);
       if (node instanceof HTMLDialogElement) node.showModal();

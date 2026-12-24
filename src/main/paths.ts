@@ -26,6 +26,7 @@ export function resolvePaths(env: NodeJS.ProcessEnv, home = homedir()) {
     prefixes: join(data, 'prefixes'),
     logs: join(data, 'logs'),
     covers: join(data, 'cache/covers'),
+    details: join(data, 'cache/details'),
     artworkRecords: join(data, 'state/artwork.json'),
     backups: join(data, 'backups'),
     saves: join(data, 'saves'),

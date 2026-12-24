@@ -11,7 +11,7 @@ const HEADLESS = ['--ozone-platform=headless', '--ozone-override-screen-size=128
 // A real 8x8 picture, so the app has something to decode and crop.
 const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mMwmHAAK2IYWhIAXvNgASzR+iMAAAAASUVORK5CYII=', 'base64');
 const good = 'a'.repeat(32);
-const test = base.extend<{ code: string; epic: { app: ElectronApplication; page: Page; root: string; env: Record<string, string> } }>({
+const test = base.extend<{ code: string; epic: { app: ElectronApplication; page: Page; root: string; env: Record<string, string>; gog: FakeGog } }>({
   code: [good, { option: true }],
   epic: async ({ code }, use) => {
     const root = await mkdtemp(join(tmpdir(), 'el-epic-'));
@@ -42,7 +42,7 @@ const test = base.extend<{ code: string; epic: { app: ElectronApplication; page:
     });
     const app = await _electron.launch({ args: [...HEADLESS, '.'], env });
     const page = await app.firstWindow();
-    await use({ app, page, root, env });
+    await use({ app, page, root, env, gog });
     await app.close().catch(() => {});
     server.closeAllConnections();
     server.close();
@@ -78,6 +78,31 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await page.keyboard.press('Enter');
   const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
   await expect(button('Install')).toBeFocused();
+  // Its page: description, facts, and screenshots that open full screen.
+  await expect(page.getByText('A test game about testing.')).toBeVisible();
+  await expect(page.locator('dl')).toContainText('Test Studio');
+  await expect(page.locator('dl')).toContainText('1 February 2020');
+  await expect.poll(() => page.locator('.hero img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(8); // the store's own picture
+  await expect(button('Install')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(button('Screenshot 1')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  await expect(button('Screenshot 6')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  const viewer = page.getByRole('dialog', { name: 'Apple Test screenshots' });
+  await expect(viewer.getByRole('button', { name: /^Screenshot 2 of 6/ })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  const third = viewer.getByRole('button', { name: /^Screenshot 3 of 6/ });
+  await expect(third).toBeFocused();
+  expect((await third.boundingBox())!.x).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await expect(button('Screenshot 2')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(button('Install')).toBeFocused();
+  expect(await page.locator('dialog [data-scroll]').evaluate((el) => el.scrollTop)).toBe(0);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: 'Install Apple Test?' })).toContainText('Download: 1 MB. Space needed: 3 MB.');
   await expect(button(/Internal storage/)).toBeFocused();
@@ -165,6 +190,25 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
   await expect(button('Install')).toBeFocused();
+});
+
+test('offers another try when a description cannot be loaded', async ({ epic: { app, page, gog } }) => {
+  const login = await openLogin(app, page);
+  await login.getByRole('link', { name: 'Log in' }).click();
+  await expect(page.getByRole('region', { name: 'Epic Games' })).toContainText('Ready');
+  gog.refuseDetails = 3;
+  await page.keyboard.press('q');
+  await page.locator('[data-game="epic:abc"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Loading the description')).toBeVisible();
+  const again = page.getByRole('button', { name: 'Try again' });
+  await expect(again).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Install', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(again).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('A test game about testing.')).toBeVisible();
+  await expect(page.locator('dialog :focus')).toHaveCount(1);
 });
 
 test('Escape in the store page cancels', async ({ epic: { app, page } }) => {

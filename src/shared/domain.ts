@@ -23,6 +23,23 @@ export interface Game {
   cover?: boolean;
 }
 
+/** What a game is about, for its page. Everything is optional, because small games are often not described. */
+export interface GameDetails {
+  description?: string;
+  developers: string[];
+  publishers: string[];
+  genres: string[];
+  modes: string[];
+  /** YYYY-MM-DD */
+  released?: string;
+  /** Average of critics' reviews, 0..100. */
+  score?: number;
+  /** A wide picture is available at `cover://hero/<store>/<id>`. */
+  hero: boolean;
+  /** How many there are at `cover://shot/<store>/<id>/<n>`, and smaller at `cover://thumb/…`. */
+  screenshots: number;
+}
+
 export interface StoreCapabilities {
   /** Can list owned games that are not installed. */
   ownedLibrary: boolean;

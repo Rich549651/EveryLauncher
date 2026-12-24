@@ -8,7 +8,11 @@ import { imageType, type ImageFile } from './images';
 
 const PARALLEL = 6;
 
-/** Library covers, saved on disk so they also show offline. */
+const kinds = ['art', 'hero', 'shot', 'thumb'] as const;
+/** A cover, or a picture for the game's page. */
+export type PictureKind = (typeof kinds)[number];
+
+/** Pictures of games, saved on disk so they also show offline. */
 export class Covers {
   private readonly pending = new Map<string, Promise<ImageFile>>();
   private readonly waiting: (() => void)[] = [];
@@ -16,15 +20,18 @@ export class Covers {
 
   constructor(
     private readonly dir: string,
-    private readonly find: (ref: GameRef) => Promise<string | undefined>,
+    private readonly find: (kind: PictureKind, ref: GameRef, index: number) => Promise<string | undefined>,
     private readonly download: (url: string) => Promise<ImageFile>,
   ) {}
 
-  /** Answers `cover://art/<store>/<id>`, the only way the page can load a picture. */
+  /** Answers `cover://<kind>/<store>/<id>/<index>`, the only way the page can load a picture. */
   async respond(url: string): Promise<Response> {
     try {
-      const [store, id] = new URL(url).pathname.slice(1).split('/').map(decodeURIComponent);
-      const { data, type } = await this.get(gameRefSchema.parse({ store, id }));
+      const { hostname, pathname } = new URL(url);
+      const [store, id, index = '0'] = pathname.slice(1).split('/').map(decodeURIComponent);
+      const kind = kinds.find((k) => k === hostname);
+      if (!kind || !/^\d{1,2}$/.test(index)) throw new Error('Unknown picture');
+      const { data, type } = await this.get(kind, gameRefSchema.parse({ store, id }), Number(index));
       return new Response(new Uint8Array(data), { headers: { 'content-type': type === 'png' ? 'image/png' : 'image/jpeg' } });
     } catch {
       return new Response(null, { status: 404 });
@@ -35,9 +42,9 @@ export class Covers {
     await rm(join(this.dir, store), { recursive: true, force: true });
   }
 
-  private async get(ref: GameRef): Promise<ImageFile> {
-    const url = await this.find(ref);
-    if (!url) throw new Error('No cover');
+  private async get(kind: PictureKind, ref: GameRef, index: number): Promise<ImageFile> {
+    const url = await this.find(kind, ref, index);
+    if (!url) throw new Error('No picture');
     // The address changes when the store replaces a cover.
     const path = join(this.dir, ref.store, `${ref.id}-${createHash('sha256').update(url).digest('hex').slice(0, 12)}`);
     const saved = await readIfExists(path);

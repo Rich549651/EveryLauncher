@@ -7,6 +7,8 @@ const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUl
 /** Stands in for GOG's web services, below `/gog`. */
 export class FakeGog {
   latest = '100';
+  /** How many more questions about games to refuse. */
+  refuseDetails = 0;
   /** Cloud files by name, as GOG stores them: compressed. */
   readonly stored = new Map<string, { hash: string; body: Buffer; modified: string }>();
   rejectUploads = false;
@@ -31,7 +33,7 @@ export class FakeGog {
 
     if (path === '/login') response.setHeader('content-type', 'text/html').end(`<title>Fake GOG</title><a href="/gog/redirect?origin=client&code=${GOG_CODE}">Log in</a>`);
     else if (path === '/redirect') response.setHeader('content-type', 'text/html').end('');
-    else if (path === '/cover.jpg') response.end(picture);
+    else if (/^\/cover\w*\.jpg$/.test(path)) response.end(picture);
     else if (path === '/library/account/getFilteredProducts') {
       if (token !== 'main') response.writeHead(302, { location: '/login' }).end();
       else if (url.searchParams.get('page') === '1') json({ totalPages: 2, products: [{ id: 7, title: 'Gog Test ', worksOn: { Windows: true } }, { id: 8, title: 'Mac Only', worksOn: { Windows: false } }] });
@@ -44,7 +46,16 @@ export class FakeGog {
     else if (path === '/config/components/galaxy_client/clients/client7') {
       const locations = [{ name: 'saves', location: '<?DOCUMENTS?>\\Gog Test\\Saves' }, { name: 'config', location: '<?INSTALL?>/config' }, { name: 'odd', location: '<?UNKNOWN?>/x' }];
       json({ content: { Windows: { cloudStorage: { enabled: true, locations } } } });
-    } else if (path.startsWith('/artwork/')) json({ game: { vertical_cover: { url_format: `${base}/cover{formatter}.{ext}` }, background: null } });
+    } else if (path.startsWith('/artwork/') && this.refuseDetails > 0) {
+      this.refuseDetails--;
+      status(503);
+    } else if (path.startsWith('/artwork/')) {
+      const image = { url_format: `${base}/cover{formatter}.{ext}` };
+      json({
+        summary: { '*': 'A test game about testing.' },
+        game: { vertical_cover: image, background: null, developers: [{ name: 'Test Studio' }], genres: [{ name: { '*': 'Puzzle' } }], first_release_date: '2020-02-01T00:00:00+0000', screenshots: Array.from({ length: 6 }, (_, i) => ({ url_format: `${base}/cover{formatter}.{ext}?n=${i}` })) },
+      });
+    }
     else if (path.startsWith('/storage/v1/user1/client7')) {
       if (token !== 'client7') return status(401), true;
       const name = path.slice('/storage/v1/user1/client7/'.length).split('/').map(decodeURIComponent).join('/');

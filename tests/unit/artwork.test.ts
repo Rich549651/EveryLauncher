@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Covers } from '../../src/main/artwork/covers';
+import { Details, forPage } from '../../src/main/artwork/details';
 import { downloadImage, imageType, onDomain, type ImageFile } from '../../src/main/artwork/images';
 import { SteamGridDb } from '../../src/main/artwork/steamgriddb';
 import { SteamArtwork } from '../../src/main/steam/artwork';
@@ -38,7 +39,7 @@ it('saves covers, shares downloads, limits how many run, and forgets them on sig
     running--;
     return { data: jpg('cover'), type: 'jpg' };
   });
-  const covers = new Covers(join(dir, 'covers'), async ({ id }) => (id === 'none' ? undefined : `https://x/${id}`), download);
+  const covers = new Covers(join(dir, 'covers'), async (kind, { id }, index) => (id === 'none' ? undefined : `https://x/${kind}/${id}/${index}`), download);
   const ids = Array.from({ length: 20 }, (_, i) => `g${i}`);
   const all = await Promise.all([...ids, 'g0'].map((id) => covers.respond(`cover://art/epic/${id}`)));
   expect(all.every((r) => r.status === 200 && r.headers.get('content-type') === 'image/jpeg')).toBe(true);
@@ -46,9 +47,46 @@ it('saves covers, shares downloads, limits how many run, and forgets them on sig
   expect(most).toBe(6);
   await covers.respond('cover://art/epic/g0');
   expect(download).toHaveBeenCalledTimes(20);
+  expect((await covers.respond('cover://shot/epic/g0/3')).status).toBe(200);
+  expect(download).toHaveBeenLastCalledWith('https://x/shot/g0/3');
+  for (const bad of ['other/epic/g0', 'shot/epic/g0/x', 'shot/epic/g0/-1']) expect((await covers.respond(`cover://${bad}`)).status).toBe(404);
   for (const bad of ['epic/none', 'epic/..%2F..%2Fx', 'steam/g0', 'epic', '']) expect((await covers.respond(`cover://art/${bad}`)).status).toBe(404);
   await covers.clear('epic');
   expect(await readdir(join(dir, 'covers'))).toEqual([]);
+});
+
+it('describes games, remembers it, and keeps working offline', async () => {
+  const picture = (name: string) => ({ url_format: `https://i/${name}{formatter}.{ext}?x=1` });
+  const answer = {
+    summary: { '*': 'Allgemein', 'en-US': `  First  line.\n \nSecond. ${'word '.repeat(500)}` },
+    game: {
+      summary: null, developers: [{ name: 'Dev' }], publishers: null, genres: [{ name: { '*': 'Shooter' } }], game_modes: [{ name: 'Single player' }],
+      first_release_date: '1990-09-26T00:00:00+0000', aggregated_rating: 85.5, background: picture('bg'), screenshots: Array.from({ length: 12 }, (_, i) => picture(`s${i}`)),
+    },
+  };
+  let status = 200;
+  const get = vi.fn(async (...request: unknown[]) => reply(request.length ? answer : {}, status));
+  const make = () => new Details(join(dir, 'details'), 'https://db', get as unknown as typeof fetch, 1);
+  const ref = { store: 'epic' as const, id: 'a:b' };
+  const [found] = await Promise.all([make().find(ref)]);
+  expect(get.mock.calls).toEqual([['https://db/platforms/epic/external_releases/a%3Ab', expect.anything()]]);
+  expect(found).toMatchObject({ developers: ['Dev'], publishers: [], genres: ['Shooter'], released: '1990-09-26', score: 86, hero: 'https://i/bg_1600.jpg?x=1' });
+  expect(found!.description).toMatch(/^First line\.\n\nSecond\. word .*word…$/);
+  expect(found!.shots).toHaveLength(8);
+  expect(JSON.stringify(forPage(found!, true))).not.toContain('https:');
+  await make().find(ref);
+  expect(get).toHaveBeenCalledTimes(1);
+
+  // A month later the database is down: what was saved is still good.
+  const file = join(dir, 'details/epic/a:b.json');
+  await writeFile(file, JSON.stringify({ ...found, at: 0 }));
+  status = 500;
+  expect((await make().find(ref)).genres).toEqual(['Shooter']);
+  await expect(make().find({ store: 'epic', id: 'new' })).rejects.toThrow('could not be loaded');
+  get.mockRejectedValueOnce(new Error('no network')).mockResolvedValueOnce(reply(answer));
+  expect((await make().find({ store: 'epic', id: 'second try' })).score).toBe(86);
+  status = 404;
+  expect(await make().find({ store: 'epic', id: 'unknown' })).toMatchObject({ shots: [], genres: [] });
 });
 
 describe('Steam artwork', () => {

@@ -2,6 +2,7 @@ import { app, nativeImage, protocol, type BrowserWindow } from 'electron';
 import type { GameRef, JobKind, SaveChoice, SaveQuestion, StoreId, StoreState } from '../shared/domain';
 import { JOBS_CHANGED } from '../shared/ipc';
 import { Covers } from './artwork/covers';
+import { Details, forPage } from './artwork/details';
 import { downloadImage, onDomain, type ImageFile } from './artwork/images';
 import { SteamGridDb } from './artwork/steamgriddb';
 import { ConfigStore } from './config/store';
@@ -103,9 +104,14 @@ function createHandlers(stores: StoreRegistry): Handlers {
   const launcher = process.env['APPIMAGE'] ?? (app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_APPIMAGE']);
   const steam = new SteamService({ ...paths, launcher }, config, new Ledger(paths.ledger));
   const artwork = new SteamArtwork(paths.steamRoot, paths.artworkRecords, { download: downloadStoreImage, crop });
+  const testLogin = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
+  const details = new Details(paths.details, testLogin ? `${testLogin}/gog/artwork` : GOG_ENDPOINTS.artwork);
+  const heroOf = async (ref: GameRef) => (await details.find(ref)).hero ?? (await stores.get(ref.store).artwork?.(ref))?.wide;
   const covers = new Covers(
     paths.covers,
-    async (ref) => {
+    async (kind, ref, index) => {
+      if (kind === 'hero') return heroOf(ref);
+      if (kind !== 'art') return (await details.find(ref)).shots[index]?.[kind === 'thumb' ? 'small' : 'full'];
       const url = (await stores.get(ref.store).artwork?.(ref))?.tall;
       // Epic's originals are huge, and it can resize them to twice the size of a card.
       return url && ref.store === 'epic' ? `${url}?w=360&h=480&resize=1` : url;
@@ -154,7 +160,7 @@ function createHandlers(stores: StoreRegistry): Handlers {
     'stores:cancelAuth': async (id) => stores.get(id).auth.cancel?.(),
     'stores:signOut': async (id) => {
       await stores.get(id).auth.signOut();
-      await covers.clear(id);
+      await Promise.all([covers.clear(id), details.clear(id)]);
     },
     'stores:setup': (id) => setupJob('setup', id),
     'stores:repair': (id) => setupJob('repair', id),
@@ -166,6 +172,12 @@ function createHandlers(stores: StoreRegistry): Handlers {
       return games;
     },
     'library:get': (ref) => stores.game(ref),
+    'library:details': async (ref) => {
+      await stores.game(ref); // only for the user's own games
+      if (stores.get(ref.store).demo) return { description: 'An invented game, shown because this store is still demo data.', developers: [], publishers: [], genres: [], modes: [], hero: false, screenshots: 0 };
+      const found = await details.find(ref);
+      return forPage(found, (await heroOf(ref).catch(() => undefined)) !== undefined);
+    },
     'games:locations': () => storage.list(),
     'games:installInfo': async (ref) => {
       const info = await stores.get(ref.store).installInfo?.(ref);

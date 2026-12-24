@@ -92,6 +92,10 @@ class AppState {
 
 export const app = new AppState();
 
+/** A steady color for games without a picture. */
+export const hueOf = (title: string) => [...title].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7);
+export const pictureUrl = (kind: 'art' | 'hero' | 'shot' | 'thumb', { store, id }: GameRef, index = 0) => `cover://${kind}/${store}/${encodeURIComponent(id)}${index ? `/${index}` : ''}`;
+
 const GB = 1024 ** 3;
 export const formatSize = (bytes: number) =>
   bytes >= 100 * GB ? `${Math.round(bytes / GB)} GB` : bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;

@@ -20,7 +20,7 @@ const api: EveryLauncherApi = {
     setup: call('stores:setup'),
     repair: call('stores:repair'),
   },
-  library: { list: call('library:list'), refresh: call('library:refresh'), get: call('library:get') },
+  library: { list: call('library:list'), refresh: call('library:refresh'), get: call('library:get'), details: call('library:details') },
   games: {
     locations: call('games:locations'),
     installInfo: call('games:installInfo'),

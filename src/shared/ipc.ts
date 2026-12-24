@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type {
-  AppInfo, ArtworkResult, AuthStep, Game, InstallInfo, Job, Result, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
+  AppInfo, ArtworkResult, AuthStep, Game, GameDetails, InstallInfo, Job, Result, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
   StoreStatus,
 } from './domain';
 import { STORE_IDS } from './domain';
@@ -25,6 +25,7 @@ export const requests = {
   'library:list': none,
   'library:refresh': none,
   'library:get': gameRefSchema,
+  'library:details': gameRefSchema,
   'games:locations': none,
   'games:installInfo': gameRefSchema,
   /** The location is only omitted when resuming, or when the store's own client installs. */
@@ -64,6 +65,7 @@ export interface Responses {
   'library:list': Game[];
   'library:refresh': Game[];
   'library:get': Game;
+  'library:details': GameDetails;
   'games:locations': StorageLocation[];
   'games:installInfo': InstallInfo;
   'games:install': string;
@@ -104,7 +106,7 @@ export interface EveryLauncherApi {
     setup: Call<'stores:setup'>;
     repair: Call<'stores:repair'>;
   };
-  library: { list: Call<'library:list'>; refresh: Call<'library:refresh'>; get: Call<'library:get'> };
+  library: { list: Call<'library:list'>; refresh: Call<'library:refresh'>; get: Call<'library:get'>; details: Call<'library:details'> };
   games: {
     locations: Call<'games:locations'>;
     installInfo: Call<'games:installInfo'>;

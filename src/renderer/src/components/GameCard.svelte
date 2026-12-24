@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { Game } from '../../../shared/domain';
-  import { app } from '../state.svelte';
+  import { app, hueOf, pictureUrl } from '../state.svelte';
 
   let { game, onopen, onfocus }: { game: Game; onopen: () => void; onfocus: () => void } = $props();
-  const hue = $derived([...game.title].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7));
+  const hue = $derived(hueOf(game.title));
   const job = $derived(app.activeJob(game.ref));
   let failed = $state(false);
   const cover = $derived(game.cover && !failed);
@@ -11,7 +11,7 @@
 
 <button type="button" onclick={onopen} {onfocus} data-game={`${game.ref.store}:${game.ref.id}`}>
   <span class="art" style:background={`linear-gradient(160deg, hsl(${hue} 45% 32%), hsl(${(hue + 50) % 360} 50% 14%))`}>
-    {#if cover}<img src={`cover://art/${game.ref.store}/${encodeURIComponent(game.ref.id)}`} alt="" loading="lazy" onerror={() => (failed = true)} />
+    {#if cover}<img src={pictureUrl('art', game.ref)} alt="" loading="lazy" onerror={() => (failed = true)} />
     {:else}<span class="name">{game.title}</span>{/if}
     {#if job}<span class="tag">{job.kind === 'launch' ? 'Playing' : job.progress === undefined ? 'Working' : `${Math.round(job.progress * 100)}%`}</span>
     {:else if game.update}<span class="tag">{game.update === 'available' ? 'Update' : 'Update paused'}</span>
