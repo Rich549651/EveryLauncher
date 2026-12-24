@@ -3,10 +3,11 @@ import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { InstallInfo } from '../../../shared/domain';
 import { AppError } from '../../errors';
-import { atomicWrite, readIfExists } from '../../runtime/fs';
+import { readIfExists } from '../../runtime/fs';
 import type { Proton } from '../../runtime/proton';
 import type { Runner, RunOptions } from '../../runtime/spawn';
 import type { JobContext } from '../adapter';
+import { Records } from '../records';
 import type { GogApi, GogBuild, GogToken } from './api';
 import { setUpGame } from './setup';
 
@@ -16,26 +17,30 @@ export const GOG_CLIENT = '46899977096215655';
 
 const tokenSchema = z.object({ access_token: z.string().min(1), user_id: z.string().regex(/^\w+$/) });
 const accountSchema = z.object({ [GOG_CLIENT]: z.object({ user_id: z.string().regex(/^\w+$/), refresh_token: z.string().min(1) }) });
-const installedSchema = z.record(z.string(), z.object({
+const installedSchema = z.object({
   install_path: z.string().min(1),
   install_size: z.number(),
   version: z.string(),
   language: z.string(),
-}));
+});
 type Installed = z.infer<typeof installedSchema>;
 const sizeSchema = z.object({ download_size: z.number(), disk_size: z.number() });
 const infoSchema = z.object({ size: z.record(z.string(), sizeSchema), languages: z.array(z.string()) });
 
 /** Thin wrapper around the gogdl command line, plus a record of what we installed, which gogdl does not keep. */
 export class Gogdl {
+  private readonly records: Records<Installed>;
+
   constructor(
     private readonly dir: string,
-    private readonly installedFile: string,
+    installedFile: string,
     private readonly api: GogApi,
     private readonly proton: Proton,
     private readonly tool: () => Promise<string>,
     private readonly run: Runner,
-  ) {}
+  ) {
+    this.records = new Records(installedFile, installedSchema, 'The list of installed GOG games could not be read.');
+  }
 
   async prepare(): Promise<void> {
     await this.tool();
@@ -76,14 +81,8 @@ export class Gogdl {
     }
   }
 
-  async installed(): Promise<Installed> {
-    const raw = await readIfExists(this.installedFile);
-    if (!raw) return {};
-    try {
-      return installedSchema.parse(JSON.parse(raw.toString('utf8')));
-    } catch {
-      throw new AppError('bad-file', 'The list of installed GOG games could not be read.');
-    }
+  installed(): Promise<Record<string, Installed>> {
+    return this.records.all();
   }
 
   async installInfo(id: string): Promise<InstallInfo> {
@@ -98,7 +97,7 @@ export class Gogdl {
     if (!(await stat(path).catch(() => null))) await this.forgetDownload(id);
     await this.download('update', id, path, language, build.build_id, ctx);
     await this.setUp(id, path, language, build, ctx);
-    await this.record(id, { install_path: path, install_size: installBytes, version: build.build_id, language });
+    await this.records.set(id, { install_path: path, install_size: installBytes, version: build.build_id, language });
   }
 
   async update(id: string, { unfinished }: { unfinished: boolean }, ctx: JobContext): Promise<void> {
@@ -108,7 +107,7 @@ export class Gogdl {
     // After an interruption, check every file rather than trust what was left behind.
     if (unfinished) await this.download('repair', id, game.install_path, game.language, build.build_id, ctx);
     await this.setUp(id, game.install_path, game.language, build, ctx);
-    await this.record(id, { ...game, version: build.build_id, install_size: installBytes });
+    await this.records.set(id, { ...game, version: build.build_id, install_size: installBytes });
   }
 
   async uninstall(id: string): Promise<void> {
@@ -116,7 +115,7 @@ export class Gogdl {
     if (!path || basename(dirname(path)) !== 'GOG') throw new AppError('conflict', 'That folder was not created by EveryLauncher, so it was left alone.');
     await rm(path, { recursive: true, force: true });
     await this.forgetDownload(id);
-    await this.record(id, null);
+    await this.records.set(id, null);
   }
 
   async forgetDownload(id: string): Promise<void> {
@@ -177,13 +176,6 @@ export class Gogdl {
     if (code === 0) return;
     if (/Not enough disk space/.test(stdout)) throw new AppError('unavailable', 'There is not enough free space.', true);
     throw new AppError('unavailable', 'The download did not finish. Resume it to continue.', true);
-  }
-
-  private async record(id: string, game: Installed[string] | null): Promise<void> {
-    const games = await this.installed();
-    if (game) games[id] = game;
-    else delete games[id];
-    await atomicWrite(this.installedFile, JSON.stringify(games));
   }
 
   private async exec(args: readonly string[], options: RunOptions = {}) {

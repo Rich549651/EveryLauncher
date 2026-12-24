@@ -20,12 +20,15 @@ import { Ledger } from './steam/shortcuts/ledger';
 import { SteamService } from './steam/shortcuts/service';
 import { parseRunArgument } from './steam/shortcuts/shim';
 import type { StoreAdapter, JobContext } from './stores/adapter';
+import { createAmazonStore } from './stores/amazon';
+import { AmazonApi, AMAZON_ENDPOINTS, type AmazonEndpoints } from './stores/amazon/api';
+import { AmazonClient } from './stores/amazon/client';
 import { createEpicStore } from './stores/epic';
 import { Legendary } from './stores/epic/legendary';
 import { createGogStore } from './stores/gog';
 import { GogApi, GOG_ENDPOINTS, type GogEndpoints } from './stores/gog/api';
 import { Gogdl } from './stores/gog/gogdl';
-import { EPIC_LOGIN, GOG_LOGIN, WebLogin } from './stores/login';
+import { AMAZON_LOGIN, EPIC_LOGIN, GOG_LOGIN, WebLogin } from './stores/login';
 import { createMockStores } from './stores/mock';
 import { StoreRegistry } from './stores/registry';
 import { onExit } from './runtime/exit';
@@ -46,7 +49,7 @@ let answer: ((choice: SaveChoice | 'retry' | null) => void) | undefined;
 
 function downloadStoreImage(url: string): Promise<ImageFile> {
   const test = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
-  return downloadImage(url, (target) => target.origin === test || onDomain('epicgames.com', 'gog.com', 'gog-statics.com')(target));
+  return downloadImage(url, (target) => target.origin === test || onDomain('epicgames.com', 'gog.com', 'gog-statics.com', 'media-amazon.com', 'ssl-images-amazon.com', 'images-amazon.com')(target));
 }
 
 function crop({ data }: ImageFile, width: number, height: number): Buffer {
@@ -73,13 +76,23 @@ function createStores(): StoreAdapter[] {
   const login = (page: typeof EPIC_LOGIN, path = '') =>
     new WebLogin(() => window, page, testLogin ? { start: `${testLogin}${path}/login`, finish: `${testLogin}${path}/redirect` } : undefined);
   const proton = new Proton(paths, testUmu ? async () => testUmu : () => tools.ensure(UMU), run);
-  const endpoints = testLogin ? (Object.fromEntries(Object.keys(GOG_ENDPOINTS).map((name) => [name, `${testLogin}/gog/${name}`])) as GogEndpoints) : undefined;
-  const api = new GogApi(endpoints);
+  const testServer = <T extends Record<string, string>>(endpoints: T, store: string) =>
+    testLogin ? (Object.fromEntries(Object.keys(endpoints).map((name) => [name, `${testLogin}/${store}/${name}`])) as T) : undefined;
+  const api = new GogApi(testServer<GogEndpoints>(GOG_ENDPOINTS, 'gog'));
+  const amazonApi = new AmazonApi(testServer<AmazonEndpoints>(AMAZON_ENDPOINTS, 'amazon'), app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_AMAZON_KEY']);
+  const amazon = new AmazonClient(paths.amazonConfig, paths.amazonInstalled, amazonApi, proton);
+  const amazonPage = {
+    ...AMAZON_LOGIN,
+    get start() {
+      return amazon.signInUrl;
+    },
+  };
   const others = createMockStores().filter((store) => store.id !== 'epic');
   const gogdl = new Gogdl(paths.gogConfig, paths.gogInstalled, api, proton, testGogdl ? async () => testGogdl : () => tools.ensure(GOGDL), run);
   return [
     createEpicStore({ legendary, proton, cacheFile: paths.epicLibrary, partialsFile: paths.epicPartials, login: login(EPIC_LOGIN) }),
     createGogStore({ gogdl, api, proton, cacheFile: paths.gogLibrary, partialsFile: paths.gogPartials, artworkFile: paths.gogArtwork, login: login(GOG_LOGIN, '/gog') }),
+    createAmazonStore({ client: amazon, proton, cacheFile: paths.amazonLibrary, partialsFile: paths.amazonPartials, login: login(amazonPage, '/amazon') }),
     ...others,
   ];
 }

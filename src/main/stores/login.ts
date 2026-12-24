@@ -37,6 +37,13 @@ export const GOG_LOGIN: LoginPage = {
   read: (url) => /^[\w-]{16,512}$/.exec(url.searchParams.get('code') ?? '')?.[0] ?? null,
 };
 
+/** The page to start on differs each time, so it is filled in later. */
+export const AMAZON_LOGIN: Omit<LoginPage, 'start'> = {
+  name: 'Amazon',
+  finish: 'https://www.amazon.com/',
+  read: (url) => /^[^\s&#]{8,1024}$/.exec(url.searchParams.get('openid.oa2.authorization_code') ?? '')?.[0] ?? null,
+};
+
 /**
  * Shows a store's own sign-in page inside our window. The page gets no preload, no Node and a
  * throwaway session, and we read nothing from it except the final one-time code.
@@ -114,9 +121,18 @@ export class WebLogin {
       this.active = { finish: (code) => settle(() => resolve(code)) };
 
       const finishUrl = new URL(this.urls.finish);
+      const isFinish = (url: URL) => url.origin === finishUrl.origin && url.pathname === finishUrl.pathname;
+      // A code in the address is enough: the page behind it may be a slow one, or lead somewhere else.
+      const check = (address: string) => {
+        const url = new URL(address);
+        const code = isFinish(url) && this.page.read(url, '');
+        if (code) setImmediate(() => this.active?.finish(code)); // not while the page is still navigating
+      };
+      webContents.on('will-redirect', (event) => check(event.url));
+      webContents.on('did-navigate', (_event, address) => check(address));
       webContents.on('did-finish-load', () => {
         const url = new URL(webContents.getURL());
-        if (url.origin !== finishUrl.origin || url.pathname !== finishUrl.pathname) return;
+        if (!isFinish(url)) return;
         void webContents.executeJavaScript('document.body.innerText').then(
           (text: unknown) => {
             const code = this.page.read(url, String(text));
