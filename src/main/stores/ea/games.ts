@@ -1,8 +1,9 @@
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { gameRefSchema } from '../../../shared/ipc';
 import { readIfExists } from '../../runtime/fs';
 import { matchCase } from '../saves';
+import { registryText, toLinux } from '../wine';
 
 export interface EaGame {
   id: string;
@@ -46,18 +47,8 @@ export function parseInstallerData(data: Buffer, folder: string): { contentIds: 
 
 /** The folders games were installed to, as they are written in Wine's registry file. */
 export function installFolders(registry: string): string[] {
-  const values = [...registry.matchAll(/^"Install Dir"="((?:[^"\\]|\\.)*)"/gim)].map(([, value]) =>
-    value!.replace(/\\x([0-9a-f]{1,4})|\\(.)/gi, (_all, hex?: string, other?: string) => (hex ? String.fromCharCode(parseInt(hex, 16)) : other!)));
+  const values = [...registry.matchAll(/^"Install Dir"="((?:[^"\\]|\\.)*)"/gim)].map(([, value]) => registryText(value!));
   return [...new Set(values.map((value) => value.replace(/[\\/]+$/, '')))];
-}
-
-async function toLinux(prefix: string, path: string): Promise<string | null> {
-  const [, drive, rest] = /^([a-z]):[\\/](.+)$/is.exec(path) ?? [];
-  if (!drive) return null;
-  const parts = rest!.split(/[\\/]+/).filter(Boolean);
-  if (parts.includes('..')) return null;
-  const root = drive.toLowerCase() === 'c' ? join(prefix, 'drive_c') : await realpath(join(prefix, 'dosdevices', `${drive.toLowerCase()}:`)).catch(() => null);
-  return root && matchCase(root, parts);
 }
 
 /** The games in EA's usual folder, and any that were installed elsewhere. */

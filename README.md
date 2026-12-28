@@ -1,7 +1,7 @@
 # EveryLauncher
 Unified non-Steam game installer and launcher for the Steam Deck
 
-Early development: Epic Games, GOG and Amazon Games sign-in, library, installing, updating, playing, uninstalling and adding games to Steam, with artwork, work. So do cloud saves for Epic and GOG. The EA App can be set up, repaired and opened, and the games it installed can be played and added to Steam. Ubisoft shows demo data.
+Early development: Epic Games, GOG and Amazon Games sign-in, library, installing, updating, playing, uninstalling and adding games to Steam, with artwork, work. So do cloud saves for Epic and GOG. The EA App and Ubisoft Connect can be set up, repaired and opened, and the games they installed can be played and added to Steam.
 
 ## Development
 ```bash

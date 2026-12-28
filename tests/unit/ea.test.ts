@@ -75,8 +75,7 @@ const make = (path: string) =>
     downloads: join(dir, 'ea'),
     installer: `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`,
     timing: { poll: 5, clientGone: 40, gameGone: 60, settled: 30, asking: 100 },
-    programs: async (folder) => open.filter(({ pid }) => (pid >= 100 ? folder.startsWith(games()) : folder === app())),
-    running: async (pid) => open.some((program) => program.pid === pid),
+    programs: async (folder, only) => open.filter(({ pid, file }) => (!only || only.includes(pid)) && (file.startsWith('13.1/') ? folder === app() : folder.startsWith(games()))),
   });
 
 it('sets up the EA App, waits for its components, and closes it', async () => {
@@ -134,15 +133,16 @@ it('plays a game until it closes, then gives the client time for cloud saves', a
   onStart = () => {
     open = [CLIENT, { pid: 99 + 1, file: '__Installer/Touchup.exe' }];
     setTimeout(() => (open = [CLIENT, { pid: 101, file: 'Launcher.exe' }]), 30);
-    setTimeout(() => (open = [CLIENT]), 60);
+    setTimeout(() => (open = [CLIENT, { pid: 1, file: 'Game/Play.exe' }]), 60); // only checks the game
     setTimeout(() => (open = [CLIENT, { pid: 102, file: 'Game/Play.exe' }]), 80);
     setTimeout(() => {
       closed = Date.now();
-      open = [CLIENT, SERVICE];
+      open = [CLIENT, SERVICE, { pid: 1, file: 'Game/Play.exe' }, { pid: 2, file: 'Game/Play.exe' }];
     }, 160);
   };
   await store.launch({ store: 'ea', id: '71' }, job());
   expect(Date.now() - closed).toBeGreaterThanOrEqual(55);
+  expect(Date.now() - closed).toBeLessThan(1_000);
   expect(starts[0]!.args).toEqual(['C:\\Program Files\\Electronic Arts\\EA Desktop\\EA Desktop\\EALauncher.exe', 'origin2://game/launch?offerIds=71,72&autoDownload=1']);
   expect(starts[0]!.env['STEAM_COMPAT_INSTALL_PATH']).toBe(join(games(), 'Test'));
   expect(stages).toEqual(['Starting through the EA App', undefined]);
@@ -194,7 +194,8 @@ it('recognises programs by the files they have loaded', async () => {
   await add('11', 'other.exe', line(`${dir}/My Game 2/x.exe`));
   await add('12', 'cat', line(`${dir}/My Game/y.exe`));
   await add('self', 'z.exe', line(`${dir}/My Game/z.exe`));
-  expect(await programsIn(join(dir, 'My Game'), join(dir, 'proc'))).toEqual([{ pid: 10, file: 'bin/Play.exe' }]);
+  expect(await programsIn(join(dir, 'My Game'), undefined, join(dir, 'proc'))).toEqual([{ pid: 10, file: 'bin/Play.exe' }]);
+  expect(await programsIn(join(dir, 'My Game'), [11, 99], join(dir, 'proc'))).toEqual([]);
 });
 
 it('only accepts the same title from Steam', async () => {

@@ -1,10 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { onDeckX } from './deck-buttons';
 import { childEnv } from './env';
 import type { Runner } from './spawn';
 
-/** Steam's own layout for the desktop: trackpad and right stick as a mouse, X for the keyboard. */
+/** Steam's own layout for the desktop: trackpad and right stick as a mouse. */
 const DESKTOP_LAYOUT = '413080';
+/** For a single line of text, so Enter closes it. */
+const KEYBOARD = 'steam://open/keyboard?XPosition=0&YPosition=0&Width=0&Height=0&Mode=0';
 const TIMEOUT = 5_000;
 /** The EA App ignores clicks for several seconds after its window appears. */
 const CLICK_TRIES = 20;
@@ -23,12 +26,15 @@ export interface MaximisableWindow {
 export class GameMode {
   private readonly active: boolean;
   private mouse = false;
+  private stopWatching = () => {};
+  private opening = false;
 
   constructor(
     private readonly run: Runner,
     private readonly env: NodeJS.ProcessEnv = process.env,
     private readonly runNow: typeof spawnSync = spawnSync,
     private readonly poll = 1_500,
+    private readonly watchX: typeof onDeckX = onDeckX,
   ) {
     this.active = env['XDG_CURRENT_DESKTOP'] === 'gamescope';
   }
@@ -45,13 +51,33 @@ export class GameMode {
   /** For programs made for a mouse. Lasts until `useGamepad`, whichever window is in front. */
   async useMouse(): Promise<void> {
     if (!this.active) return;
+    const watching = this.mouse;
     this.mouse = true;
     await this.attempt('steam', layoutCommand(DESKTOP_LAYOUT));
+    if (watching) return;
+    const stop = await this.watchX(() => void this.openKeyboard()).catch(() => () => {});
+    if (this.mouse) this.stopWatching = stop;
+    else stop();
+  }
+
+  /**
+   * Steam only shows its keyboard for the app that is running, and drops the request when the
+   * layout makes it come from another one. So X does nothing by itself, nor does Steam + X.
+   */
+  private async openKeyboard(): Promise<void> {
+    if (this.opening) return;
+    this.opening = true;
+    const app = this.env['SteamAppId'];
+    // Steam ignores the second one if the keyboard is already open.
+    await this.attempt('steam', ['-ifrunning', KEYBOARD]);
+    if (app && /^[1-9]\d*$/.test(app)) await this.attempt('steam', ['-ifrunning', `${KEYBOARD}&AppID=${app}`]);
+    this.opening = false;
   }
 
   async useGamepad(): Promise<void> {
     if (!this.mouse) return;
     this.mouse = false;
+    this.stopWatching();
     // Ending the override alone keeps the layout until another window comes to the front.
     const app = this.env['SteamAppId'];
     if (app && /^[1-9]\d*$/.test(app)) await this.attempt('steam', layoutCommand(app));
@@ -67,6 +93,7 @@ export class GameMode {
   endOverrideNow(): void {
     if (!this.mouse) return;
     this.mouse = false;
+    this.stopWatching();
     this.runNow('steam', layoutCommand('0'), { env: childEnv(this.env), stdio: 'ignore', timeout: TIMEOUT });
   }
 

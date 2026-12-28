@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export interface Program {
@@ -9,12 +9,13 @@ export interface Program {
 
 /**
  * Windows programs that are running from a folder. Goes by the files they have loaded, because
- * under Wine the command line and the working directory often say nothing useful.
+ * under Wine the command line and the working directory often say nothing useful. A program that only
+ * reads another one, as store clients do before they start a game, is found as well.
  */
-export async function programsIn(folder: string, proc = '/proc'): Promise<Program[]> {
+export async function programsIn(folder: string, only?: readonly number[], proc = '/proc'): Promise<Program[]> {
   const root = `${await realpath(folder).catch(() => folder)}/`;
   const found = await Promise.all(
-    (await readdir(proc)).filter((name) => /^\d+$/.test(name)).map(async (pid) => {
+    (only?.map(String) ?? (await readdir(proc)).filter((name) => /^\d+$/.test(name))).map(async (pid) => {
       try {
         if (!/\.exe/i.test(await readFile(join(proc, pid, 'cmdline'), 'latin1'))) return [];
         const maps = await readFile(join(proc, pid, 'maps'), 'utf8');
@@ -30,5 +31,3 @@ export async function programsIn(folder: string, proc = '/proc'): Promise<Progra
   );
   return found.flat();
 }
-
-export const isRunning = (pid: number): Promise<boolean> => stat(`/proc/${pid}`).then(() => true, () => false);

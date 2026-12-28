@@ -35,6 +35,7 @@ import { Gogdl } from './stores/gog/gogdl';
 import { AMAZON_LOGIN, EPIC_LOGIN, GOG_LOGIN, WebLogin } from './stores/login';
 import { createMockStores } from './stores/mock';
 import { StoreRegistry } from './stores/registry';
+import { createUbisoftStore } from './stores/ubisoft';
 import { onExit } from './runtime/exit';
 import { createWindow, pageUrl } from './window';
 
@@ -67,7 +68,7 @@ function crop({ data }: ImageFile, width: number, height: number): Buffer {
   return part.resize({ width, height, quality: 'best' }).toJPEG(90);
 }
 
-/** Ubisoft is still a demo store. EVERYLAUNCHER_DEMO_STATE makes Epic one too, for tests. */
+/** EVERYLAUNCHER_DEMO_STATE replaces them with demo stores, for tests. */
 function createStores(): StoreAdapter[] {
   const demo = process.env['EVERYLAUNCHER_DEMO_STATE'] as StoreState | undefined;
   if (demo) return createMockStores(demo);
@@ -92,14 +93,13 @@ function createStores(): StoreAdapter[] {
       return amazon.signInUrl;
     },
   };
-  const others = createMockStores().filter((store) => store.id === 'ubisoft');
   const gogdl = new Gogdl(paths.gogConfig, paths.gogInstalled, api, proton, testGogdl ? async () => testGogdl : () => tools.ensure(GOGDL), run);
   return [
     createEpicStore({ legendary, proton, cacheFile: paths.epicLibrary, partialsFile: paths.epicPartials, login: login(EPIC_LOGIN) }),
     createGogStore({ gogdl, api, proton, cacheFile: paths.gogLibrary, partialsFile: paths.gogPartials, artworkFile: paths.gogArtwork, login: login(GOG_LOGIN, '/gog') }),
     createAmazonStore({ client: amazon, proton, cacheFile: paths.amazonLibrary, partialsFile: paths.amazonPartials, login: login(amazonPage, '/amazon') }),
     createEaStore({ proton, controls: gameMode, downloads: paths.eaDownloads, installer: testLogin && `${testLogin}/ea/installer.exe` }),
-    ...others,
+    createUbisoftStore({ proton, controls: gameMode, downloads: paths.ubisoftDownloads, installer: testLogin && `${testLogin}/ubisoft/installer.exe` }),
   ];
 }
 
@@ -111,8 +111,8 @@ function createHandlers(stores: StoreRegistry): Handlers {
   const artwork = new SteamArtwork(paths.steamRoot, paths.artworkRecords, { download: downloadStoreImage, crop });
   const testLogin = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
   const details = new Details(paths.details, testLogin ? `${testLogin}/gog/artwork` : GOG_ENDPOINTS.artwork, {
-    // The games database knows EA's games, but not by the ids found on disk.
-    title: async (ref) => (ref.store === 'ea' ? (await stores.game(ref)).title : undefined),
+    // The games database knows the games of EA and Ubisoft, but not by the ids found on disk.
+    title: async (ref) => (ref.store === 'ea' || ref.store === 'ubisoft' ? (await stores.game(ref)).title : undefined),
     search: testLogin ? `${testLogin}/steam/search` : STEAM_SEARCH,
   });
   /** The store's own pictures, or else those from the games database. */
