@@ -238,6 +238,16 @@ function createHandlers(stores: StoreRegistry): Handlers {
     'games:launch': ({ ref, saves: choice }) =>
       gameJob('launch', ref, (adapter, ctx) => play(adapter, ref, choice, ctx), () => void syncIfPlayed(ref).catch(() => {})),
     'games:syncSaves': ({ ref, saves: choice }) => syncJob(ref, choice),
+    'games:saveBackups': async (ref) => {
+      const source = await stores.get(ref.store).saves?.(ref);
+      return source ? saves.backups(ref, source) : [];
+    },
+    'games:restoreSave': ({ ref, id }) =>
+      gameJob('restore', ref, async (adapter, ctx) => {
+        const source = await adapter.saves?.(ref);
+        if (!source) throw new AppError('unavailable', 'Install this game first.');
+        await saves.restore(ref, source, id, ctx);
+      }),
     'jobs:list': async () => jobs.list(),
     'jobs:cancel': async (id) => jobs.cancel(id),
     'steam:accounts': () => steam.accounts(),

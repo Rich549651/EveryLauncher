@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type {
-  AppInfo, ArtworkResult, AuthStep, Game, GameDetails, InstallInfo, Job, Result, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
+  AppInfo, ArtworkResult, AuthStep, Game, GameDetails, InstallInfo, Job, Result, SaveBackup, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
   StoreStatus,
 } from './domain';
 import { STORE_IDS } from './domain';
@@ -37,6 +37,9 @@ export const requests = {
   'games:uninstall': gameRefSchema,
   'games:launch': withSaves,
   'games:syncSaves': withSaves,
+  'games:saveBackups': gameRefSchema,
+  /** The id becomes a folder name. */
+  'games:restoreSave': z.strictObject({ ref: gameRefSchema, id: z.string().regex(/^[0-9TZ.-]{24}-(played|device|cloud)$/) }),
   'jobs:list': none,
   'jobs:cancel': z.uuid(),
   'steam:accounts': none,
@@ -77,6 +80,8 @@ export interface Responses {
   'games:uninstall': string;
   'games:launch': string;
   'games:syncSaves': string;
+  'games:saveBackups': SaveBackup[];
+  'games:restoreSave': string;
   'jobs:list': Job[];
   'jobs:cancel': void;
   'steam:accounts': SteamAccounts;
@@ -120,6 +125,8 @@ export interface EveryLauncherApi {
     uninstall: Call<'games:uninstall'>;
     launch: Call<'games:launch'>;
     syncSaves: Call<'games:syncSaves'>;
+    saveBackups: Call<'games:saveBackups'>;
+    restoreSave: Call<'games:restoreSave'>;
   };
   jobs: {
     list: Call<'jobs:list'>;

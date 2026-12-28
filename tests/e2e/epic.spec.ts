@@ -322,6 +322,38 @@ test('asks which save to keep, in the app and when started from Steam', async ({
   await expect(page.getByRole('status')).toContainText('save sync finished');
   const last = (await readdir(cloud)).sort().at(-1)!;
   expect(await readFile(join(cloud, last, 'slot1.sav'), 'utf8')).toBe('more');
+
+  // Going back to an earlier save, with only the keyboard.
+  const open = page.getByRole('button', { name: 'Save backups' });
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
+  for (let i = 0; i < 8 && !(await open.evaluate((button) => button === document.activeElement)); i++) {
+    await page.keyboard.press(i < 4 ? 'ArrowRight' : 'ArrowDown');
+  }
+  await expect(open).toBeFocused();
+  await page.keyboard.press('Enter');
+  const list = page.getByRole('dialog', { name: 'Apple Test save backups' });
+  const copies = list.getByRole('button', { name: /Copied when you played|Was on this device/ });
+  await expect(copies).toHaveCount(3); // `progress`, `theirs` and `mine`, but not the one in use
+  await expect(copies.first()).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+  await expect(list.getByRole('button', { name: 'Back' })).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowUp');
+  await shot(page, 'epic-save-backups');
+  await page.keyboard.press('Enter');
+  const sure = page.getByRole('dialog', { name: 'Restore this save?' });
+  await expect(sure.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await shot(page, 'epic-save-restore');
+  await page.keyboard.press('Escape');
+  await expect(sure).toHaveCount(0);
+  await expect(copies.first()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toContainText('save restore finished');
+  await expect(list).toHaveCount(0);
+  expect(await readFile(join(device, 'slot1.sav'), 'utf8')).toBe('progress');
+  const restored = (await readdir(cloud)).sort().at(-1)!;
+  expect(await readFile(join(cloud, restored, 'slot1.sav'), 'utf8')).toBe('progress');
 });
 
 test('signs in to GOG, installs and starts a game', async ({ epic: { app, page, root } }) => {

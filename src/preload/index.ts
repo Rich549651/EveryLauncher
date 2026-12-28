@@ -29,6 +29,7 @@ const api: EveryLauncherApi = {
     update: call('games:update'),
     discard: call('games:discard'),
     uninstall: call('games:uninstall'), launch: call('games:launch'), syncSaves: call('games:syncSaves'),
+    saveBackups: call('games:saveBackups'), restoreSave: call('games:restoreSave'),
   },
   jobs: {
     list: call('jobs:list'),

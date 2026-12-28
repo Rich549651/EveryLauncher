@@ -4,12 +4,14 @@
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
   import Progress from '../components/Progress.svelte';
+  import SaveBackups from '../components/SaveBackups.svelte';
   import Screenshots from '../components/Screenshots.svelte';
   import { api, app, formatSize, hueOf, KIND, pictureUrl, primaryAction, unwrap, type Load } from '../state.svelte';
 
   let { game, onclose }: { game: Game; onclose: () => void } = $props();
   let confirming = $state(false);
   let stopping = $state(false);
+  let restoring = $state(false);
   let adding = $state(false);
   let updating = $state(false);
   let details = $state.raw<Load<GameDetails>>({ state: 'loading' });
@@ -105,6 +107,7 @@
         {#if game.installed && !game.inSteam && store && !store.demo}<Button onclick={addToSteam}>{adding ? 'Adding to Steam' : 'Add to Steam'}</Button>{/if}
         {#if game.installed && game.inSteam}<Button onclick={() => updateArtwork()}>{updating ? 'Updating artwork' : 'Update Steam artwork'}</Button>{/if}
         {#if game.installed && game.cloudSaves === 'waiting'}<Button onclick={() => app.attempt(api.games.syncSaves({ ref: game.ref }))}>Sync saves</Button>{/if}
+        {#if game.installed && game.cloudSaves}<Button onclick={() => (restoring = true)}>Save backups</Button>{/if}
         {#if game.installed}<Button onclick={uninstall}>{removeLabel}</Button>{/if}
         {#if game.partial}<Button onclick={discard}>Delete partial download</Button>{/if}
         {#if !primary}<Button onclick={onclose}>Back to library</Button>{/if}
@@ -131,6 +134,8 @@
 {#if viewing !== undefined}
   <Screenshots title={game.title} start={viewing} urls={shots.map((i) => pictureUrl('shot', game.ref, i))} onclose={() => (viewing = undefined)} />
 {/if}
+
+{#if restoring}<SaveBackups {game} onclose={() => (restoring = false)} />{/if}
 
 {#if stopping && job?.kind === 'launch'}
   <Dialog title={`Stop ${game.title}?`} onclose={() => (stopping = false)}>

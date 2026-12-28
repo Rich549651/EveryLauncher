@@ -13,7 +13,7 @@ export type Load<T> = { state: 'loading' } | { state: 'error'; message: string }
 export const sameGame = (a: GameRef | undefined, b: GameRef | undefined) => !!a && !!b && a.store === b.store && a.id === b.id;
 
 const ENDED = { done: 'finished', failed: 'failed', cancelled: 'cancelled', running: '' } as const;
-export const KIND = { install: 'Install', update: 'Update', uninstall: 'Uninstall', launch: 'Launch', setup: 'Setup', repair: 'Repair', open: 'Open', sync: 'Save sync' } as const;
+export const KIND = { install: 'Install', update: 'Update', uninstall: 'Uninstall', launch: 'Launch', setup: 'Setup', repair: 'Repair', open: 'Open', sync: 'Save sync', restore: 'Save restore' } as const;
 
 class AppState {
   stores = $state.raw<Load<StoreInfo[]>>({ state: 'loading' });

@@ -84,7 +84,7 @@ export type AuthStep =
   | { kind: 'code'; instructions: string }
   | { kind: 'done' };
 
-export type JobKind = 'install' | 'update' | 'uninstall' | 'launch' | 'setup' | 'repair' | 'open' | 'sync';
+export type JobKind = 'install' | 'update' | 'uninstall' | 'launch' | 'setup' | 'repair' | 'open' | 'sync' | 'restore';
 export type JobState = 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface Job {
@@ -110,6 +110,17 @@ export interface SaveQuestion {
   device?: number;
   cloud?: number;
 }
+
+export interface SaveBackup {
+  id: string;
+  /** When its newest file was changed, in ms. */
+  saved: number;
+  /** `played`: copied before or after playing. Otherwise where it was before it was replaced. */
+  origin: 'played' | 'device' | 'cloud';
+  /** The same as the save on this device. */
+  current: boolean;
+}
+
 /** Which save to keep, or `skip` to play without syncing. */
 export type SaveChoice = 'device' | 'cloud' | 'skip';
 

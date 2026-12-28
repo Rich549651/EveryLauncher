@@ -24,7 +24,8 @@ const saved = () => readFile(local('slot1.sav'), 'utf8');
 const versions = async () => (await readdir(cloud()).catch((): string[] => [])).sort();
 const newest = async () => readFile(cloud((await versions()).at(-1)!, 'slot1.sav'), 'utf8');
 const backups = async () => {
-  const names = await readdir(at('saves/epic/abc/backups')).catch((): string[] => []);
+  // Copies made after playing have tests of their own.
+  const names = (await readdir(at('saves/epic/abc/backups')).catch((): string[] => [])).filter((name) => !name.endsWith('played'));
   return Promise.all(names.sort().map(async (n) => [n.split('-').at(-1), await readFile(at('saves/epic/abc/backups', n, 'slot1.sav'), 'utf8')]));
 };
 async function write(path: string, text: string) {
@@ -225,6 +226,86 @@ it('does not sync while the game runs', async () => {
   await source.exclusive(async () => {
     await expect(sync.sync(ref, source, undefined, ctx)).rejects.toMatchObject({ code: 'conflict' });
   });
+});
+
+it('goes back to an earlier save, here and in the cloud', async () => {
+  const { source } = await setup();
+  const list = async () => {
+    const found = await sync.backups(ref, source);
+    return Promise.all(found.map(async ({ id, origin, current }) => [await readFile(at('saves/epic/abc/backups', id, 'slot1.sav'), 'utf8'), origin, current]));
+  };
+  const idOf = async (text: string) => (await sync.backups(ref, source))[(await list()).findIndex(([content]) => content === text)]!.id;
+  expect(await list()).toEqual([]);
+  for (const text of ['one', 'two', 'three']) {
+    await write(local('slot1.sav'), text);
+    for (let i = 0; i < 2; i++) await sync.sync(ref, source, undefined, ctx);
+  }
+  expect(await list()).toEqual([['three', 'played', true], ['two', 'played', false], ['one', 'played', false]]);
+
+  await sync.restore(ref, source, await idOf('one'), ctx);
+  expect([await saved(), await newest(), await sync.isPending(ref)]).toEqual(['one', 'one', false]);
+  expect(await list()).toEqual([['three', 'device', false], ['two', 'played', false], ['one', 'played', true]]);
+  await sync.sync(ref, source, undefined, ctx);
+  expect(await saved()).toBe('one'); // the cloud does not bring the other one back
+
+  // Offline, and stopped halfway.
+  await flag('offline');
+  const id = await idOf('three');
+  let calls = 0;
+  const stopped = { ...source, folders: async () => { if (++calls === 2) throw new Error('killed'); return source.folders(); } };
+  await expect(sync.restore(ref, stopped, id, ctx)).rejects.toThrow('killed');
+  await sync.beforePlay(ref, source, 'skip', ctx);
+  expect([await saved(), await newest(), await sync.isPending(ref)]).toEqual(['three', 'one', true]);
+  await sync.restore(ref, source, id, ctx); // nothing left to replace
+  await flag('offline', false);
+  await sync.sync(ref, source, undefined, ctx);
+  expect(await newest()).toBe('three');
+
+  await expect(sync.restore(ref, source, '../../x', ctx)).rejects.toMatchObject({ code: 'not-found' });
+  const elsewhereNow = { ...source, folders: async () => ({ moved: local() }) };
+  await expect(sync.restore(ref, elsewhereNow, id, ctx)).rejects.toThrow('does not fit');
+  expect(await saved()).toBe('three');
+});
+
+it('copies a save that came from the cloud before it is played with', async () => {
+  const { source } = await setup();
+  await elsewhere('from another device', '2020.01.01-00.00.00');
+  await sync.beforePlay(ref, source, undefined, ctx);
+  await write(local('slot1.sav'), 'ruined');
+  await sync.sync(ref, source, undefined, ctx);
+  const old = (await sync.backups(ref, source)).find(({ current }) => !current)!;
+  expect(old).toMatchObject({ origin: 'played' });
+  await sync.restore(ref, source, old.id, ctx);
+  expect([await saved(), await newest()]).toEqual(['from another device', 'from another device']);
+});
+
+it('asks when the cloud changed before an earlier save was restored', async () => {
+  const { source } = await setup();
+  for (const text of ['one', 'two']) {
+    await write(local('slot1.sav'), text);
+    await sync.sync(ref, source, undefined, ctx);
+  }
+  await elsewhere('theirs');
+  const old = (await sync.backups(ref, source)).find(({ current }) => !current)!;
+  await expect(sync.restore(ref, source, old.id, ctx)).rejects.toMatchObject({ question: { problem: 'conflict' } });
+  expect([await saved(), await newest()]).toEqual(['one', 'theirs']);
+});
+
+it('keeps five copies of each kind, and none for a failed copy', async () => {
+  const { source } = await setup();
+  await write(local('slot1.sav'), 'first');
+  await sync.sync(ref, source, undefined, ctx);
+  await elsewhere('theirs');
+  await sync.sync(ref, source, undefined, ctx); // replaces it
+  for (let i = 0; i < 7; i++) {
+    await write(local('slot1.sav'), `n${i}`);
+    await sync.sync(ref, source, undefined, ctx);
+  }
+  const names = await readdir(at('saves/epic/abc/backups'));
+  expect(names.filter((name) => name.endsWith('-played'))).toHaveLength(5);
+  expect(names.filter((name) => name.endsWith('-device'))).toHaveLength(1);
+  await mkdir(at('saves/epic/abc/backups/unknown'));
+  expect(await sync.backups(ref, source)).toHaveLength(6);
 });
 
 it("finds Epic's save folders, and refuses unsafe ones", async () => {
