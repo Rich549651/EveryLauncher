@@ -13,8 +13,13 @@ export interface Game {
   /** An unfinished download exists that can be resumed or deleted. */
   partial?: boolean;
   sizeBytes?: number;
-  /** `unfinished`: an update was interrupted, so the game cannot be played until it is finished. */
-  update?: 'available' | 'unfinished';
+  /**
+   * `unfinished`: an update was interrupted, so the game cannot be played until it is finished.
+   * `add-ons`: the same for add-ons that were being installed, but those can also be deleted.
+   */
+  update?: 'available' | 'unfinished' | 'add-ons';
+  /** How many add-ons the user owns that we can install. */
+  addOns?: number;
   /** Has a shortcut in the selected Steam account. */
   inSteam?: boolean;
   /** That shortcut is removed the next time Steam starts, or as soon as it is closed. */
@@ -62,6 +67,15 @@ export interface InstallInfo {
   installBytes: number;
 }
 
+export interface AddOn {
+  id: string;
+  title: string;
+  installed: boolean;
+  /** Left out when the store could not say. */
+  downloadBytes?: number;
+  installBytes?: number;
+}
+
 export type StoreState = 'needs-setup' | 'signed-out' | 'ready' | 'busy' | 'error';
 
 export interface StoreStatus {
@@ -86,7 +100,7 @@ export type AuthStep =
   | { kind: 'code'; instructions: string }
   | { kind: 'done' };
 
-export type JobKind = 'install' | 'update' | 'uninstall' | 'launch' | 'setup' | 'repair' | 'open' | 'sync' | 'restore';
+export type JobKind = 'install' | 'update' | 'uninstall' | 'launch' | 'setup' | 'repair' | 'open' | 'sync' | 'restore' | 'add-ons' | 'remove-add-on';
 export type JobState = 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface Job {

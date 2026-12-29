@@ -392,6 +392,70 @@ test('asks which save to keep, in the app and when started from Steam', async ({
   expect(await readFile(join(cloud, restored, 'slot1.sav'), 'utf8')).toBe('progress');
 });
 
+test('installs, finishes and removes add-ons with the keyboard', async ({ epic: { app, page, root } }) => {
+  await mkdir(join(root, 'data/epic'), { recursive: true });
+  await writeFile(join(root, 'data/epic/add-ons'), '');
+  const login = await openLogin(app, page);
+  await login.getByRole('link', { name: 'Log in' }).click();
+  await expect(page.getByRole('region', { name: 'Epic Games' })).toContainText('Ready');
+  await page.keyboard.press('q');
+  await page.locator('[data-game="epic:abc"]').focus();
+  await page.keyboard.press('Enter');
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
+  await expect(button('Install')).toBeFocused();
+  await page.keyboard.press('Enter');
+  const prompt = page.getByRole('dialog', { name: 'Install Apple Test?' });
+  await expect(prompt).toContainText('Download: 3 MB. Space needed: 9 MB.');
+  await expect(button(/Internal storage/)).toBeFocused();
+  await shot(page, 'epic-install-add-ons');
+  await page.keyboard.press('ArrowUp');
+  const choice = page.getByRole('switch');
+  await expect(choice).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(prompt).toContainText('Download: 1 MB. Space needed: 3 MB.');
+  await expect(choice).toHaveText('2 add-ons (2 MB): not included');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(button('Play')).toBeFocused({ timeout: 10_000 });
+
+  await page.keyboard.press('ArrowRight');
+  await expect(button('Add-ons')).toBeFocused();
+  await page.keyboard.press('Enter');
+  const list = page.getByRole('dialog', { name: 'Apple Test add-ons' });
+  await expect(button('Install all 2 (2 MB)')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(button(/^Apple Extra Levels/)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(button('Back')).toBeFocused();
+  await shot(page, 'epic-add-ons');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await expect(list).toHaveCount(0);
+  await expect(button('Cancel add-on install')).toBeFocused();
+  await expect(page.getByRole('progressbar', { name: 'Add-on 1 of 2' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('An add-on was not finished.')).toBeVisible();
+  await expect(button('Play')).toHaveCount(0);
+  await expect(button('Delete unfinished add-on')).toBeVisible();
+  await shot(page, 'epic-add-on-unfinished');
+  await button('Finish add-ons').focus();
+  await page.keyboard.press('Enter');
+  await expect(button('Play')).toBeVisible({ timeout: 10_000 });
+
+  await button('Add-ons').focus();
+  await page.keyboard.press('Enter');
+  await expect(button(/^Apple Extra Levels.*Installed/)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button('Cancel')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toContainText('add-on removal finished');
+  await expect(list).toHaveCount(0);
+  expect(await readdir(join(root, 'games/Epic/Apple Test/DLC'))).toEqual(['extra2']);
+  await expect(page.locator(':focus')).toHaveCount(1);
+});
+
 test('signs in to GOG, installs and starts a game', async ({ epic: { app, page, root } }) => {
   await expect(page.getByRole('button', { name: 'Go to Stores' })).toBeFocused();
   await page.keyboard.press('Enter');

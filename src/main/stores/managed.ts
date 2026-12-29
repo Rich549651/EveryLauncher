@@ -1,7 +1,7 @@
 import { rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { Game, InstallInfo, StoreId } from '../../shared/domain';
+import type { AddOn, Game, InstallInfo, StoreId } from '../../shared/domain';
 import { gameRefSchema } from '../../shared/ipc';
 import type { ArtworkUrls } from '../artwork/images';
 import { AppError } from '../errors';
@@ -21,6 +21,8 @@ const cacheSchema = z.array(
     wide: z.string().optional(),
     /** Where the saves are, in the store's own terms. Only present when it keeps them in its cloud. */
     saves: z.unknown().optional(),
+    /** Extra content the user owns, if we can install it. */
+    addOns: z.array(z.object({ id: z.string(), title: z.string(), version: z.string().optional() })).optional(),
   }),
 );
 type Cache = z.infer<typeof cacheSchema>;
@@ -64,15 +66,16 @@ export interface ManagedOptions {
   login: { open(): Promise<string | null>; cancel(): void };
 }
 
-function updateState(unfinished: boolean, latest: string | undefined, installed: string): Pick<Game, 'update'> {
-  if (unfinished) return { update: 'unfinished' };
-  return latest !== undefined && latest !== installed ? { update: 'available' } : {};
-}
+const isOutdated = (latest: string | undefined, installed: string) => latest !== undefined && latest !== installed;
+/** Sizes are asked for one by one, so only a few at once. */
+const LOOKUPS = 3;
 
 export function createManagedStore({ id: store, name, short, client, proton, cacheFile, partialsFile, login }: ManagedOptions): StoreAdapter {
   const installs = new Installs(client, partialsFile, short);
   let fetching: Promise<Cache> | undefined;
+  const sizes = new Map<string, InstallInfo>();
 
+  const isId = (id: string) => gameRefSchema.safeParse({ store, id }).success;
   const readCache = async (): Promise<Cache | null> => {
     const raw = await readIfExists(cacheFile);
     try {
@@ -83,29 +86,58 @@ export function createManagedStore({ id: store, name, short, client, proton, cac
   };
   const fetchList = (): Promise<Cache> =>
     (fetching ??= (async () => {
-      const games = (await client.list()).filter(({ id }) => gameRefSchema.safeParse({ store, id }).success);
+      const games = (await client.list()).filter(({ id }) => isId(id)).map(({ addOns, ...game }) => {
+        const usable = addOns?.filter(({ id }) => isId(id));
+        return { ...game, ...(usable?.length && { addOns: usable }) };
+      });
       if (await client.isSignedIn()) await atomicWrite(cacheFile, JSON.stringify(games));
       return games;
     })().finally(() => (fetching = undefined)));
   const describe = async (games: Cache): Promise<Game[]> => {
     const [installed, partials] = await Promise.all([client.installed(), installs.partials()]);
-    return games.map(({ id, title, tall, version, saves }) => ({
-      ref: { store, id },
-      title,
-      installed: id in installed,
-      ...((tall || client.artwork) && { cover: true }),
-      ...(saves ? { cloudSaves: 'on' as const } : {}),
-      ...(installed[id] && { sizeBytes: installed[id].install_size }),
-      ...(id in partials && !(id in installed) && { partial: true }),
-      ...(installed[id] && updateState(partials[id] !== undefined, version, installed[id].version)),
-    }));
+    return games.map(({ id, title, tall, version, saves, addOns = [] }) => {
+      const game = installed[id];
+      const added = addOns.flatMap((addOn) => (installed[addOn.id] ? [{ latest: addOn.version, ...installed[addOn.id]! }] : []));
+      const outdated = game && [{ latest: version, ...game }, ...added].some((part) => isOutdated(part.latest, part.version));
+      const partial = partials[id];
+      const update: Game['update'] = !game ? undefined : partial ? (partial.addOns ? 'add-ons' : 'unfinished') : outdated ? 'available' : undefined;
+      return {
+        ref: { store, id },
+        title,
+        installed: id in installed,
+        ...((tall || client.artwork) && { cover: true }),
+        ...(saves ? { cloudSaves: 'on' as const } : {}),
+        ...(game && { sizeBytes: [game, ...added].reduce((sum, part) => sum + part.install_size, 0) }),
+        ...(partial && !game && { partial: true }),
+        ...(update && { update }),
+        ...(addOns.length > 0 && { addOns: addOns.length }),
+      };
+    });
   };
   /** What was just installed is the newest version, even if the saved list is older. */
   const noteInstalled = async (id: string) => {
-    const version = (await client.installed())[id]?.version;
+    const installed = await client.installed();
+    const version = installed[id]?.version;
+    if (!version) return;
     const details = await client.details?.(id).catch(() => undefined); // the next refresh finds them too
     const games = await readCache();
-    if (games && version) await atomicWrite(cacheFile, JSON.stringify(games.map((game) => (game.id === id ? { ...game, version, ...details } : game))));
+    if (games) await atomicWrite(cacheFile, JSON.stringify(games.map((game) => (game.id === id ? { ...game, version, ...details, ...(game.addOns && { addOns: game.addOns.map((a) => ({ ...a, version: installed[a.id]?.version ?? a.version })) }) } : game))));
+  };
+  const sizeOf = async (id: string, version: string | undefined): Promise<InstallInfo | undefined> => {
+    const key = `${id} ${version}`;
+    const known = sizes.get(key) ?? (await client.installInfo(id).catch(() => undefined));
+    if (known) sizes.set(key, known);
+    return known;
+  };
+  const listed = async (id: string) => {
+    const game = (await readCache())?.find((g) => g.id === id);
+    if (!game) throw new AppError('not-found', 'That game is not in your library.');
+    return { ...game, addOns: game.addOns ?? [] };
+  };
+  /** Only add-ons the user owns for this game. */
+  const chosen = (game: Awaited<ReturnType<typeof listed>>, ids: readonly string[] = []) => {
+    if (!ids.every((id) => game.addOns.some((a) => a.id === id))) throw new AppError('not-found', 'That add-on is not in your library.');
+    return ids;
   };
   const status = async () => ({ state: (await client.isSignedIn()) ? ('ready' as const) : ('signed-out' as const) });
 
@@ -151,19 +183,48 @@ export function createManagedStore({ id: store, name, short, client, proton, cac
       return { ...(tall && { tall }), ...(wide && { wide }) };
     },
     installInfo: ({ id }) => client.installInfo(id),
-    install: async (ref, { directory }, ctx) => {
-      const game = (await readCache())?.find(({ id }) => id === ref.id);
-      if (!game) throw new AppError('not-found', 'That game is not in your library.');
-      await proton.whileClosed(store, game.id, () => installs.install(game.id, game.title, directory, ctx));
-      await noteInstalled(game.id);
+    install: async (ref, { directory, addOns }, ctx) => {
+      const game = await listed(ref.id);
+      const extra = chosen(game, addOns);
+      // Even when an add-on fails, the game itself may be there.
+      await proton.whileClosed(store, game.id, () => installs.install(game.id, game.title, directory, extra, ctx)).finally(() => noteInstalled(game.id));
     },
+    ...(client.addOns && {
+      addOns: {
+        list: async ({ id }): Promise<AddOn[]> => {
+          const [{ addOns }, installed] = await Promise.all([listed(id), client.installed()]);
+          const result: AddOn[] = [];
+          const add = async ({ id: addOn, title, version }: (typeof addOns)[number], i: number) => {
+            const there = installed[addOn];
+            const size = there ? { installBytes: there.install_size } : await sizeOf(addOn, version);
+            result[i] = { id: addOn, title, installed: there !== undefined, ...size };
+          };
+          // The first one alone, so that at most one lookup renews the sign-in.
+          for (let i = 0; i < addOns.length; i += i === 0 ? 1 : LOOKUPS) {
+            await Promise.all(addOns.slice(i, i === 0 ? 1 : i + LOOKUPS).map((addOn, n) => add(addOn, i + n)));
+          }
+          return result;
+        },
+        install: async ({ id }, addOns, ctx) => {
+          const ids = chosen(await listed(id), addOns);
+          await proton.whileClosed(store, id, () => installs.installAddOns(id, ids, ctx)).finally(() => noteInstalled(id));
+        },
+        uninstall: async ({ id }, addOn) => {
+          chosen(await listed(id), [addOn]);
+          await proton.whileClosed(store, id, () => installs.uninstallAddOn(id, addOn));
+        },
+      },
+    }),
     update: ({ id }, ctx) =>
       proton.whileClosed(store, id, async () => {
-        await installs.update(id, ctx);
+        const [games, installed] = await Promise.all([readCache(), client.installed()]);
+        const addOns = games?.find((game) => game.id === id)?.addOns ?? [];
+        const added = addOns.flatMap((a) => (installed[a.id] ? [{ id: a.id, outdated: isOutdated(a.version, installed[a.id]!.version) }] : []));
+        await installs.update(id, added, ctx);
         await noteInstalled(id);
       }),
     uninstall: ({ id }) => proton.whileClosed(store, id, () => installs.uninstall(id)),
-    discard: ({ id }) => installs.discard(id),
+    discard: ({ id }) => proton.whileClosed(store, id, () => installs.discard(id)),
     saves: async ({ id }) => {
       const [games, installed] = await Promise.all([readCache(), client.installed()]);
       const rules = games?.find((game) => game.id === id)?.saves;
@@ -184,7 +245,8 @@ export function createManagedStore({ id: store, name, short, client, proton, cac
       if (!(await stat(game.install_path).catch(() => null))) {
         throw new AppError('unavailable', "The game's files are missing. If it is on another drive, connect that first.", true);
       }
-      if ((await installs.partials())[id]) throw new AppError('unavailable', 'An update for this game was not finished. Finish it in EveryLauncher first.');
+      const partial = (await installs.partials())[id];
+      if (partial) throw new AppError('unavailable', `An ${partial.addOns ? 'add-on' : 'update'} for this game was not finished. Finish it in EveryLauncher first.`);
       return { exitCode: await proton.launch({ store, id, ...(await client.program(id, ctx.signal)) }, ctx) };
     },
   };

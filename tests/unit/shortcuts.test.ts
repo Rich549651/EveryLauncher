@@ -313,6 +313,29 @@ describe('adding to Steam', () => {
     expect(await readdir(join(dir, 'shims'))).toEqual(['epic-x.desktop']);
   });
 
+  it('cleans up after shortcuts removed in Steam, but only when its list can be read', async () => {
+    const cleaned: number[][] = [];
+    const { steam, ledger } = service(true, (shim) => steamAdds(shim), async (...ids) => void cleaned.push(ids));
+    await steam.add(game);
+    const withGame = await readFile(file(1));
+    for (const content of [withGame, withGame.subarray(0, 40), Buffer.alloc(0)]) {
+      await writeFile(file(1), content);
+      await steam.applyRemovals();
+      expect(await ledger.read(1)).toHaveLength(1);
+    }
+    await rm(file(1));
+    await steam.applyRemovals();
+    expect(await ledger.read(1)).toHaveLength(1);
+    expect(cleaned).toEqual([]);
+
+    await writeFile(file(1), foreignFile());
+    await steam.applyRemovals();
+    expect(cleaned).toEqual([[1, 3000000000]]);
+    expect(await ledger.read(1)).toEqual([]);
+    expect(await readdir(join(dir, 'shims'))).toEqual([]);
+    expect(await readFile(file(1))).toEqual(foreignFile());
+  });
+
   it('removes what is left over from games that are not installed, and nothing else', async () => {
     const { steam } = service(false);
     const other = { ...game, ref: { store: 'ea' as const, id: '7' }, title: 'Other' };

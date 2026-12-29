@@ -1,6 +1,6 @@
 import type { SaveSource } from '../saves/source';
 import type { ArtworkUrls } from '../artwork/images';
-import type { AuthStep, Game, GameRef, InstallInfo, StoreCapabilities, StoreId, StoreStatus } from '../../shared/domain';
+import type { AddOn, AuthStep, Game, GameRef, InstallInfo, StoreCapabilities, StoreId, StoreStatus } from '../../shared/domain';
 
 export interface JobContext {
   signal: AbortSignal;
@@ -18,6 +18,8 @@ export interface InstalledGame extends Game {
 export interface InstallOptions {
   /** Folder to install under. Omitted when resuming or when the store's client decides. */
   directory?: string;
+  /** Ids of add-ons to install with the game. */
+  addOns?: readonly string[];
 }
 
 export interface LaunchResult {
@@ -48,7 +50,14 @@ export interface StoreAdapter {
   install(ref: GameRef, options: InstallOptions, ctx: JobContext): Promise<void>;
   /** Installs a newer version, or finishes an interrupted update. */
   update?(ref: GameRef, ctx: JobContext): Promise<void>;
-  /** Deletes an unfinished download. */
+  /** Extra content the user owns for a game. */
+  addOns?: {
+    list(ref: GameRef): Promise<AddOn[]>;
+    /** First finishes any that were interrupted. */
+    install(ref: GameRef, addOns: readonly string[], ctx: JobContext): Promise<void>;
+    uninstall(ref: GameRef, addOn: string, ctx: JobContext): Promise<void>;
+  };
+  /** Deletes an unfinished download, of a game or of its add-ons. */
   discard?(ref: GameRef): Promise<void>;
   uninstall(ref: GameRef, ctx: JobContext): Promise<void>;
   launch(ref: GameRef, ctx: JobContext): Promise<LaunchResult>;

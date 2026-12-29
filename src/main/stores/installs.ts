@@ -21,12 +21,25 @@ export interface InstallDriver {
   uninstall(id: string): Promise<void>;
   /** Drops what the store's tool remembers about a download. */
   forgetDownload(id: string): Promise<void>;
+  addOns?: AddOnDriver;
+}
+
+/** Add-ons live in the folder of their game, and are listed in `installed` under their own id. */
+export interface AddOnDriver {
+  install(id: string, game: InstalledRecord, ctx: JobContext): Promise<void>;
+  /** `verify`: check every file, because the recorded version cannot be trusted. */
+  update(id: string, verify: boolean, ctx: JobContext): Promise<void>;
+  uninstall(id: string): Promise<void>;
+  /** Deletes what an interrupted download left in the game's folder. */
+  discard(id: string, gameId: string, game: InstalledRecord): Promise<void>;
 }
 
 const partialsSchema = z.record(z.string(), z.object({
   path: z.string(),
   /** Set for an unfinished update: the version that was installed when it started. */
   from: z.string().optional(),
+  /** Add-ons that are not complete yet. Only the first can have files. */
+  addOns: z.array(z.string()).optional(),
 }));
 type Partials = z.infer<typeof partialsSchema>;
 
@@ -52,26 +65,74 @@ export class Installs {
     }
   }
 
-  install(id: string, title: string, directory: string | undefined, ctx: JobContext): Promise<void> {
+  install(id: string, title: string, directory: string | undefined, addOns: readonly string[], ctx: JobContext): Promise<void> {
     return this.exclusive(async () => {
       const path = (await this.resumePath(id)) ?? (await this.newPath(id, title, directory));
       await mkdir(dirname(path), { recursive: true });
+      // Resuming keeps the choice made at the start.
+      const chosen = (await this.partials())[id]?.addOns ?? [...addOns];
       // Recorded before anything is written, so every folder we create can be found again.
-      await this.savePartial(id, { path });
+      await this.savePartial(id, { path, ...(chosen.length > 0 && { addOns: chosen }) });
       await this.driver.install(id, dirname(path), basename(path), ctx);
-      await this.savePartial(id, null);
+      await this.finishAddOns(id, chosen, ctx);
     });
   }
 
-  /** Updates a game, or finishes an update that was interrupted. */
-  update(id: string, ctx: JobContext): Promise<void> {
+  /** Adds to an installed game, after finishing what was interrupted. */
+  installAddOns(id: string, addOns: readonly string[], ctx: JobContext): Promise<void> {
+    return this.exclusive(async () => {
+      await this.connected(id);
+      const partial = (await this.partials())[id];
+      if (partial && !partial.addOns) throw new AppError('conflict', 'Finish the update of this game first.');
+      await this.finishAddOns(id, [...new Set([...(partial?.addOns ?? []), ...addOns])], ctx);
+    });
+  }
+
+  uninstallAddOn(id: string, addOn: string): Promise<void> {
+    return this.exclusive(async () => {
+      await this.connected(id);
+      if ((await this.partials())[id]) throw new AppError('conflict', 'Finish or delete the unfinished download first.');
+      if (!this.driver.addOns || !(await this.driver.installed())[addOn]) throw new AppError('not-found', 'That add-on is not installed.');
+      await this.driver.addOns.uninstall(addOn);
+    });
+  }
+
+  /** The game cannot be played meanwhile: half an add-on can make it crash. */
+  private async finishAddOns(id: string, queue: readonly string[], ctx: JobContext): Promise<void> {
+    const driver = this.driver.addOns;
+    for (const [i, addOn] of queue.entries()) {
+      if (!driver) break;
+      ctx.signal.throwIfAborted();
+      const installed = await this.driver.installed();
+      const game = installed[id]!;
+      await this.savePartial(id, { path: game.install_path, addOns: queue.slice(i) });
+      ctx.stage?.(queue.length > 1 ? `Add-on ${i + 1} of ${queue.length}` : 'Add-on');
+      // On record although we never saw it finish.
+      await (installed[addOn] ? driver.update(addOn, true, ctx) : driver.install(addOn, game, ctx));
+    }
+    ctx.stage?.(undefined);
+    await this.savePartial(id, null);
+  }
+
+  /** Updates a game with its add-ons, or finishes an update that was interrupted. */
+  update(id: string, addOns: readonly { id: string; outdated: boolean }[], ctx: JobContext): Promise<void> {
     return this.exclusive(async () => {
       const game = await this.connected(id);
-      const before = (await this.partials())[id]?.from;
+      const partial = (await this.partials())[id];
+      if (partial?.addOns) throw new AppError('conflict', 'Finish or delete the unfinished add-on first.');
+      const before = partial?.from;
       const from = before ?? game.version;
       // Until this is cleared the game may be a mix of two versions, so it cannot be played.
       await this.savePartial(id, { path: game.install_path, from });
       await this.driver.update(id, { unfinished: before !== undefined, changed: game.version !== from }, ctx);
+      // One that is up to date may still be damaged if the interruption was in the middle of it.
+      const affected = addOns.filter(({ outdated }) => outdated || before !== undefined);
+      for (const [i, addOn] of affected.entries()) {
+        ctx.signal.throwIfAborted();
+        ctx.stage?.(`Add-on ${i + 1} of ${affected.length}`);
+        await this.driver.addOns?.update(addOn.id, !addOn.outdated, ctx);
+      }
+      ctx.stage?.(undefined);
       await this.savePartial(id, null);
     });
   }
@@ -79,15 +140,31 @@ export class Installs {
   uninstall(id: string): Promise<void> {
     return this.exclusive(async () => {
       await this.connected(id);
+      // Offline this can leave files behind, which is better than not being able to uninstall.
+      await this.discardAddOn(id).catch(() => {});
       await this.driver.uninstall(id);
       await this.savePartial(id, null);
     });
+  }
+
+  /** Deletes unfinished add-ons and forgets the ones still to come. False if there are none. */
+  private async discardAddOn(id: string): Promise<boolean> {
+    const addOn = (await this.partials())[id]?.addOns?.[0];
+    const installed = await this.driver.installed();
+    const game = installed[id];
+    if (!addOn || !game || !this.driver.addOns) return false;
+    if (installed[addOn]) await this.driver.addOns.uninstall(addOn);
+    else await this.driver.addOns.discard(addOn, id, game);
+    await this.savePartial(id, null);
+    return true;
   }
 
   /** Deletes an unfinished download. Only ever touches a folder that `install` created and recorded. */
   discard(id: string): Promise<void> {
     return this.exclusive(async () => {
       const path = (await this.partials())[id]?.path;
+      if ((await this.driver.installed())[id]) await this.connected(id);
+      if (await this.discardAddOn(id)) return;
       if (!path) throw new AppError('not-found', 'There is no unfinished download for that game.');
       if ((await this.driver.installed())[id] || basename(dirname(path)) !== this.store) {
         throw new AppError('conflict', 'That folder is in use, so it was left alone.');

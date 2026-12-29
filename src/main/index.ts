@@ -225,14 +225,24 @@ function createHandlers(stores: StoreRegistry): Handlers {
       if (!info) throw new AppError('unavailable', 'This store installs games itself.');
       return info;
     },
-    'games:install': async ({ ref, location }) => {
+    'games:install': async ({ ref, location, addOns }) => {
       const directory = location === undefined ? undefined : await storage.directory(location);
       return gameJob('install', ref, async (adapter, ctx) => {
-        await adapter.install(ref, { directory }, ctx);
+        await adapter.install(ref, { directory, addOns }, ctx);
         const source = await adapter.saves?.(ref);
         if (source) await saves.afterInstall(ref, source);
       });
     },
+    'games:addOns': async (ref) => (await stores.get(ref.store).addOns?.list(ref)) ?? [],
+    'games:installAddOns': ({ ref, addOns }) =>
+      gameJob('add-ons', ref, async (adapter, ctx) => {
+        if (!adapter.addOns) throw new AppError('unavailable', 'This store installs add-ons itself.');
+        await adapter.addOns.install(ref, addOns, ctx);
+      }),
+    'games:uninstallAddOn': ({ ref, addOn }) =>
+      gameJob('remove-add-on', ref, async (adapter, ctx) => {
+        await adapter.addOns?.uninstall(ref, addOn, ctx);
+      }),
     'games:update': (ref) =>
       gameJob('update', ref, async (adapter, ctx) => {
         if (!adapter.update) throw new AppError('unavailable', 'This store updates games itself.');

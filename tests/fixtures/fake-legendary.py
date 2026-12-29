@@ -9,6 +9,9 @@ opt = lambda name: args[args.index(name) + 1]
 installed_file = os.path.join(config, 'installed.json')
 installed = json.load(open(installed_file)) if os.path.exists(installed_file) else {}
 latest = open(os.path.join(config, 'latest')).read() if flag('latest') else '1'
+# Only some tests have add-ons. The files of one are its own, inside the folder of its game.
+EXTRAS = {'extra1': 'Apple Extra Levels', 'extra2': 'Apple Soundtrack'} if flag('add-ons') else {}
+extra_files = lambda id: [f'DLC/{id}/data.pak', f'DLC/{id}/readme.txt']
 def save(): json.dump(installed, open(installed_file, 'w'))
 def log(line): print(line, file=sys.stderr, flush=True)
 if args[:2] == ['auth', '--code']:
@@ -20,7 +23,9 @@ elif args == ['auth', '--delete']:
     if os.path.exists(user): os.remove(user)
 elif args[0] == 'list':
     if not os.path.exists(user) or os.path.exists(os.path.join(config, 'offline')): sys.exit(1)
-    print(json.dumps([{'app_name': 'Zed1', 'app_title': 'Zebra Test ', 'metadata': {}}, {'app_name': 'abc', 'app_title': 'Apple Test', 'asset_infos': {'Windows': {'build_version': latest}}, 'metadata': {'customAttributes': {'CloudSaveFolder': {'type': 'STRING', 'value': '{AppData}/../locallow/Apple/{EpicID}/'}, 'CloudExcludeList': {'value': 'Logs/, *.tmp'}}, 'keyImages': [
+    print(json.dumps([{'app_name': 'Zed1', 'app_title': 'Zebra Test ', 'metadata': {}}, {'app_name': 'abc', 'app_title': 'Apple Test', 'asset_infos': {'Windows': {'build_version': latest}},
+                       'dlcs': [{'app_name': i, 'app_title': t, 'asset_infos': {'Windows': {'build_version': latest}}, 'metadata': {}} for i, t in EXTRAS.items()] + [{'app_name': 'marker', 'app_title': 'Not a download', 'asset_infos': {}}],
+                       'metadata': {'customAttributes': {'CloudSaveFolder': {'type': 'STRING', 'value': '{AppData}/../locallow/Apple/{EpicID}/'}, 'CloudExcludeList': {'value': 'Logs/, *.tmp'}}, 'keyImages': [
                           {'type': t, 'url': os.environ.get('EVERYLAUNCHER_TEST_LOGIN', 'https://cdn1.epicgames.com') + '/' + t + '.png'} for t in ('DieselGameBoxTall', 'DieselGameBox')]}},
                       {'app_name': '--bad', 'app_title': 'Unsafe id'}]))
 elif args[0] == 'info':
@@ -29,8 +34,13 @@ elif args[0] in ('install', 'update', 'repair'):
     if flag('full'):
         print(' ! Failure: Not enough available disk space! 1 GiB < 2 GiB')
         sys.exit(1)
-    path = installed[args[1]]['install_path'] if args[0] != 'install' else os.path.join(opt('--base-path'), opt('--game-folder'))
-    open(os.path.join(config, 'commands'), 'a').write(args[0] + '\n')
+    extra = args[1] in EXTRAS
+    if extra and 'abc' not in installed: sys.exit(1)
+    path = installed['abc' if extra else args[1]]['install_path'] if extra or args[0] != 'install' else os.path.join(opt('--base-path'), opt('--game-folder'))
+    open(os.path.join(config, 'commands'), 'a').write(args[0] + (' ' + args[1] if extra else '') + '\n')
+    if extra:
+        os.makedirs(os.path.join(path, 'DLC', args[1]), exist_ok=True)
+        open(os.path.join(path, extra_files(args[1])[0]), 'w').write(latest)
     os.makedirs(path, exist_ok=True)
     os.makedirs(os.path.join(config, 'tmp'), exist_ok=True)
     resume = os.path.join(config, 'tmp', args[1] + '.resume')
@@ -53,8 +63,15 @@ elif args[0] in ('install', 'update', 'repair'):
     save()
 elif args[0] == 'uninstall':
     path = installed.pop(args[1])['install_path']
-    if '--keep-files' not in args: shutil.rmtree(path)
+    if args[1] in EXTRAS:
+        if '--keep-files' not in args: shutil.rmtree(os.path.join(path, 'DLC', args[1]))
+    else:
+        for id in EXTRAS: installed.pop(id, None)
+        if '--keep-files' not in args: shutil.rmtree(path)
     save()
+elif args[0] == 'list-files':
+    if flag('offline'): sys.exit(1)
+    print(json.dumps([{'filename': f, 'file_size': 1} for f in (extra_files(args[1]) if args[1] in EXTRAS else ['bin/game.exe'])]))
 elif args[0] == 'launch':
     if flag('offline') and '--offline' not in args: sys.exit(1)
     path = installed[args[1]]['install_path']

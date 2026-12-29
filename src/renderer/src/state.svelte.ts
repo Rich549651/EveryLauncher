@@ -13,7 +13,7 @@ export type Load<T> = { state: 'loading' } | { state: 'error'; message: string }
 export const sameGame = (a: GameRef | undefined, b: GameRef | undefined) => !!a && !!b && a.store === b.store && a.id === b.id;
 
 const ENDED = { done: 'finished', failed: 'failed', cancelled: 'cancelled', running: '' } as const;
-export const KIND = { install: 'Install', update: 'Update', uninstall: 'Uninstall', launch: 'Launch', setup: 'Setup', repair: 'Repair', open: 'Open', sync: 'Save sync', restore: 'Save restore' } as const;
+export const KIND = { install: 'Install', update: 'Update', uninstall: 'Uninstall', launch: 'Launch', setup: 'Setup', repair: 'Repair', open: 'Open', sync: 'Save sync', restore: 'Save restore', 'add-ons': 'Add-on install', 'remove-add-on': 'Add-on removal' } as const;
 
 class AppState {
   stores = $state.raw<Load<StoreInfo[]>>({ state: 'loading' });
@@ -123,6 +123,7 @@ export function primaryAction(game: Game): { label: string; run: () => unknown }
   if (!store) return undefined;
   const { capabilities, clientName } = store;
   if (game.update === 'unfinished') return { label: 'Finish update', run: () => app.attempt(api.games.update(game.ref)) };
+  if (game.update === 'add-ons') return { label: 'Finish add-ons', run: () => app.attempt(api.games.installAddOns({ ref: game.ref, addOns: [] })) };
   if (game.installed) return { label: 'Play', run: () => app.attempt(api.games.launch({ ref: game.ref })) };
   if (capabilities.install === 'via-launcher') return { label: `Open ${clientName} to install`, run: () => app.attempt(api.stores.open(game.ref.store)) };
   const install = () => app.attempt(api.games.install({ ref: game.ref }));

@@ -211,6 +211,121 @@ describe('installing', () => {
     expect(await game(store)).toEqual({ ref, title: 'Apple Test', cloudSaves: 'on', cover: true, installed: false });
   });
 
+  describe('add-ons', () => {
+    const start = async () => {
+      await mkdir(join(dir, 'epic'), { recursive: true });
+      await writeFile(join(dir, 'epic/add-ons'), '');
+      return signedIn();
+    };
+    const commands = async () => (await readFile(join(dir, 'epic/commands'), 'utf8')).trim().split('\n');
+    const pak = (id: string) => join(folder(), 'DLC', id, 'data.pak');
+    const there = (path: string) => stat(path).then(() => true, () => false);
+    const installedIds = async (store: ReturnType<typeof epic>) => (await store.addOns!.list(ref)).filter((a) => a.installed).map((a) => a.id);
+    /** Stops the work once `id` is being written. */
+    const interrupt = async (work: (ctx: ReturnType<typeof context>['ctx']) => Promise<void>, id: string) => {
+      const { ctx, abort } = context();
+      const running = work(ctx);
+      running.catch(() => {});
+      await vi.waitFor(async () => expect(await there(pak(id))).toBe(true), 5000);
+      abort.abort();
+      await expect(running).rejects.toThrow();
+    };
+
+    it('lists the ones that can be installed, and installs them with the game or later', async () => {
+      const store = await start();
+      expect(await game(store)).toMatchObject({ installed: false, addOns: 2 });
+      expect(await store.addOns!.list(ref)).toEqual([
+        { id: 'extra1', title: 'Apple Extra Levels', installed: false, downloadBytes: 1024 ** 2, installBytes: 3 * 1024 ** 2 },
+        { id: 'extra2', title: 'Apple Soundtrack', installed: false, downloadBytes: 1024 ** 2, installBytes: 3 * 1024 ** 2 },
+      ]);
+      await expect(store.install(ref, { ...options(), addOns: ['Zed1'] }, context().ctx)).rejects.toMatchObject({ code: 'not-found' });
+      await store.install(ref, { ...options(), addOns: ['extra1'] }, context().ctx);
+      expect(await commands()).toEqual(['install', 'install extra1']);
+      expect(await game(store)).toMatchObject({ installed: true, sizeBytes: 6 * 1024 ** 2 });
+      expect((await game(store))?.update).toBeUndefined();
+      await store.addOns!.install(ref, ['extra2'], context().ctx);
+      expect(await installedIds(store)).toEqual(['extra1', 'extra2']);
+      await store.addOns!.uninstall(ref, 'extra1', context().ctx);
+      expect(await installedIds(store)).toEqual(['extra2']);
+      expect([await there(pak('extra1')), await there(pak('extra2')), await there(folder())]).toEqual([false, true, true]);
+      await store.uninstall(ref, context().ctx);
+      expect(await installedIds(store)).toEqual([]);
+      expect(await readdir(join(dir, 'games/Epic'))).toEqual([]);
+    });
+
+    it('finishes interrupted ones, and will not play until then', async () => {
+      const store = await start();
+      await interrupt((ctx) => store.install(ref, { ...options(), addOns: ['extra1', 'extra2'] }, ctx), 'extra1');
+      expect(await game(store)).toMatchObject({ installed: true, update: 'add-ons' });
+      await expect(store.launch(ref, context().ctx)).rejects.toThrow('add-on for this game was not finished');
+      await expect(store.addOns!.uninstall(ref, 'extra2', context().ctx)).rejects.toMatchObject({ code: 'conflict' });
+      await expect(store.update!(ref, context().ctx)).rejects.toMatchObject({ code: 'conflict' });
+      await store.addOns!.install(ref, [], context().ctx);
+      expect(await installedIds(store)).toEqual(['extra1', 'extra2']);
+      expect((await game(store))?.update).toBeUndefined();
+    });
+
+    it('remembers the choice when the game itself was interrupted', async () => {
+      const store = await start();
+      const { ctx, abort, seen } = context();
+      const work = store.install(ref, { ...options(), addOns: ['extra2'] }, ctx);
+      await vi.waitFor(() => expect(seen.length).toBeGreaterThan(1));
+      abort.abort();
+      await expect(work).rejects.toThrow();
+      expect(await game(store)).toMatchObject({ installed: false, partial: true });
+      await store.install(ref, {}, context().ctx);
+      expect(await installedIds(store)).toEqual(['extra2']);
+    });
+
+    it('deletes only the files of an unfinished one', async () => {
+      const store = await start();
+      await store.install(ref, { ...options(), addOns: ['extra1'] }, context().ctx);
+      await interrupt((ctx) => store.addOns!.install(ref, ['extra2'], ctx), 'extra2');
+      await writeFile(join(folder(), 'DLC/mine.txt'), 'keep');
+      await writeFile(join(dir, 'epic/offline'), '');
+      await expect(store.discard!(ref)).rejects.toMatchObject({ retryable: true });
+      expect(await game(store)).toMatchObject({ update: 'add-ons' });
+      await rm(join(dir, 'epic/offline'));
+      await store.discard!(ref);
+      expect((await readdir(join(folder(), 'DLC'))).sort()).toEqual(['extra1', 'mine.txt']);
+      expect((await game(store))?.update).toBeUndefined();
+      expect(await installedIds(store)).toEqual(['extra1']);
+      expect(await readdir(join(dir, 'epic/tmp'))).toEqual([]);
+    });
+
+    it('does not trust one whose downloader crashed', async () => {
+      const store = await start();
+      await store.install(ref, options(), context().ctx);
+      await writeFile(join(dir, 'epic/crash'), '');
+      await expect(store.addOns!.install(ref, ['extra1'], context().ctx)).rejects.toThrow('did not finish');
+      expect(await game(store)).toMatchObject({ update: 'add-ons' });
+      expect(await installedIds(store)).toEqual([]);
+    });
+
+    it('updates them with the game, and finishes that when interrupted', async () => {
+      const store = await start();
+      await store.install(ref, { ...options(), addOns: ['extra1', 'extra2'] }, context().ctx);
+      await writeFile(join(dir, 'epic/latest'), '2');
+      await store.getLibrary({ refresh: true });
+      expect((await game(store))?.update).toBe('available');
+      const { ctx, abort } = context();
+      const work = store.update!(ref, ctx);
+      work.catch(() => {});
+      await vi.waitFor(async () => expect(await readFile(pak('extra2'), 'utf8')).toBe('2'), 5000);
+      abort.abort();
+      await expect(work).rejects.toThrow();
+      expect(await game(store)).toMatchObject({ update: 'unfinished' });
+      await store.update!(ref, context().ctx);
+      // The first was already complete, but only checking it proves that.
+      expect((await commands()).slice(3)).toEqual(['update', 'update extra1', 'update extra2', 'repair', 'repair extra1', 'update extra2']);
+      expect((await game(store))?.update).toBeUndefined();
+      // An add-on alone can also have a newer version.
+      const cache = join(dir, 'cache.json');
+      await writeFile(cache, (await readFile(cache, 'utf8')).replace('"Apple Soundtrack","version":"2"', '"Apple Soundtrack","version":"3"'));
+      expect((await game(store))?.update).toBe('available');
+    });
+  });
+
   describe('playing', () => {
     const installed = async () => {
       const store = await signedIn();

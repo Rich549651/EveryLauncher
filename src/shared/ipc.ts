@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type {
-  AppInfo, ArtworkResult, AuthStep, Game, GameDetails, InstallInfo, Job, RemovedShortcuts, Result, SaveBackup, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
+  AddOn, AppInfo, ArtworkResult, AuthStep, Game, GameDetails, InstallInfo, Job, RemovedShortcuts, Result, SaveBackup, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
   StoreStatus,
 } from './domain';
 import { STORE_IDS } from './domain';
@@ -8,7 +8,9 @@ import { STORE_IDS } from './domain';
 const none = z.undefined();
 const store = z.enum(STORE_IDS);
 /** Strict: ids become process arguments later, so no leading dash, spaces or path separators. */
-export const gameRefSchema = z.strictObject({ store, id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/) });
+const gameId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
+export const gameRefSchema = z.strictObject({ store, id: gameId });
+const addOnIds = z.array(gameId).max(500);
 
 const withSaves = z.strictObject({ ref: gameRefSchema, saves: z.enum(['device', 'cloud', 'skip']).optional() });
 
@@ -31,7 +33,11 @@ export const requests = {
   'games:locations': none,
   'games:installInfo': gameRefSchema,
   /** The location is only omitted when resuming, or when the store's own client installs. */
-  'games:install': z.strictObject({ ref: gameRefSchema, location: z.string().regex(/^[a-z0-9-]{1,40}$/).optional() }),
+  'games:install': z.strictObject({ ref: gameRefSchema, location: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(), addOns: addOnIds.optional() }),
+  'games:addOns': gameRefSchema,
+  /** Also finishes those that were interrupted, so the list can be empty. */
+  'games:installAddOns': z.strictObject({ ref: gameRefSchema, addOns: addOnIds }),
+  'games:uninstallAddOn': z.strictObject({ ref: gameRefSchema, addOn: gameId }),
   'games:update': gameRefSchema,
   'games:discard': gameRefSchema,
   'games:uninstall': gameRefSchema,
@@ -83,6 +89,9 @@ export interface Responses {
   'games:locations': StorageLocation[];
   'games:installInfo': InstallInfo;
   'games:install': string;
+  'games:addOns': AddOn[];
+  'games:installAddOns': string;
+  'games:uninstallAddOn': string;
   'games:update': string;
   'games:discard': void;
   'games:uninstall': string;
@@ -133,6 +142,9 @@ export interface EveryLauncherApi {
     locations: Call<'games:locations'>;
     installInfo: Call<'games:installInfo'>;
     install: Call<'games:install'>;
+    addOns: Call<'games:addOns'>;
+    installAddOns: Call<'games:installAddOns'>;
+    uninstallAddOn: Call<'games:uninstallAddOn'>;
     update: Call<'games:update'>;
     discard: Call<'games:discard'>;
     uninstall: Call<'games:uninstall'>;

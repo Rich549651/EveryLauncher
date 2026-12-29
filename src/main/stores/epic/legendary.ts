@@ -1,5 +1,5 @@
-import { chmod, mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, mkdir, rm, rmdir } from 'node:fs/promises';
+import { dirname, join, normalize } from 'node:path';
 import { z } from 'zod';
 import type { InstallInfo } from '../../../shared/domain';
 import { AppError } from '../../errors';
@@ -9,10 +9,13 @@ import type { JobContext } from '../adapter';
 
 const TIMEOUT = 180_000;
 
-const gameSchema = z.object({
+const itemSchema = z.object({
   app_name: z.string(),
   app_title: z.string(),
   asset_infos: z.object({ Windows: z.object({ build_version: z.string() }).optional() }).catch({}),
+});
+const gameSchema = itemSchema.extend({
+  dlcs: z.array(itemSchema).catch([]),
   // Artwork is optional, so anything unexpected there must not hide the game.
   metadata: z
     .object({
@@ -23,6 +26,7 @@ const gameSchema = z.object({
 });
 export type LegendaryGame = z.infer<typeof gameSchema>;
 const installedSchema = z.record(z.string(), z.object({ install_path: z.string().min(1), install_size: z.number(), version: z.string(), can_run_offline: z.boolean().optional(), save_path: z.string().nullish() }));
+const filesSchema = z.array(z.object({ filename: z.string().min(1) }));
 const infoSchema = z.object({ manifest: z.object({ disk_size: z.number(), download_size: z.number() }) });
 
 const strings = z.array(z.string());
@@ -154,6 +158,36 @@ export class Legendary {
   async uninstall(id: string): Promise<void> {
     await this.exec(['-y', 'uninstall', id]);
     if (id in (await this.installed())) throw new AppError('internal', 'The game could not be removed.', true);
+  }
+
+  /**
+   * Deletes the files of an add-on whose download was interrupted. legendary only removes what it finished
+   * installing, so this asks Epic which files it has. Files that also belong to the game are kept.
+   */
+  async discardAddOn(id: string, gameId: string, folder: string): Promise<void> {
+    const [files, kept] = [await this.files(id, true), await this.files(gameId, false)];
+    const game = new Set(kept.map((name) => name.toLowerCase()));
+    const folders = new Set<string>();
+    for (const name of files) {
+      if (name.startsWith('../') || name === '..' || name === '.' || name.startsWith('/')) throw new AppError('bad-file', 'The add-on has an unsafe file name.');
+      if (game.has(name.toLowerCase())) continue;
+      await rm(join(folder, name), { force: true });
+      for (let dir = dirname(name); dir !== '.'; dir = dirname(dir)) folders.add(dir);
+    }
+    // Deepest first. A folder with anything else in it stays.
+    for (const dir of [...folders].sort((a, b) => b.length - a.length)) await rmdir(join(folder, dir)).catch(() => {});
+    await this.forgetDownload(id);
+  }
+
+  /** `latest`: from Epic. Otherwise of the installed version. */
+  private async files(id: string, latest: boolean): Promise<string[]> {
+    const { code, stdout } = await this.exec(['list-files', id, '--json', ...(latest ? ['--platform', 'Windows'] : [])]);
+    try {
+      if (code !== 0) throw new Error();
+      return filesSchema.parse(JSON.parse(stdout)).map(({ filename }) => normalize(filename.replace(/\\/g, '/')));
+    } catch {
+      throw new AppError('unavailable', 'Epic Games could not be reached to check which files to delete.', true);
+    }
   }
 
   /**

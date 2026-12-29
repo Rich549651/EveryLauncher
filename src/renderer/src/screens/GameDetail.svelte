@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Game, GameDetails } from '../../../shared/domain';
+  import AddOns from '../components/AddOns.svelte';
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
   import Progress from '../components/Progress.svelte';
@@ -12,6 +13,7 @@
   let confirming = $state(false);
   let stopping = $state(false);
   let restoring = $state(false);
+  let extending = $state(false);
   let removing = $state(false);
   let adding = $state(false);
   let updating = $state(false);
@@ -106,9 +108,12 @@
       <div class="row"><Button onclick={() => app.attempt(api.jobs.cancel(job.id))}>Cancel {KIND[job.kind].toLowerCase()}</Button></div>
     {:else}
       {#if game.update === 'unfinished'}<p>An update was interrupted. Finish it to play this game again.</p>{/if}
+      {#if game.update === 'add-ons'}<p>An add-on was not finished. Finish it or delete it to play this game again.</p>{/if}
       <div class="row">
         {#if primary}<Button variant="primary" data-autofocus onclick={primary.run}>{primary.label}</Button>{/if}
         {#if game.update === 'available'}<Button onclick={() => app.attempt(api.games.update(game.ref))}>Update</Button>{/if}
+        {#if game.update === 'add-ons'}<Button onclick={discard}>Delete unfinished add-on</Button>
+        {:else if game.installed && game.addOns && game.update !== 'unfinished'}<Button onclick={() => (extending = true)}>Add-ons</Button>{/if}
         {#if game.installed && !game.inSteam && store && !store.demo}<Button onclick={addToSteam}>{adding ? 'Adding to Steam' : 'Add to Steam'}</Button>{/if}
         {#if game.installed && game.inSteam && !game.leavingSteam}<Button onclick={() => updateArtwork()}>{updating ? 'Updating artwork' : 'Update Steam artwork'}</Button>{/if}
         {#if game.leavingSteam}<Button onclick={keepInSteam}>Keep in Steam</Button>
@@ -144,6 +149,8 @@
 
 {#if restoring}<SaveBackups {game} onclose={() => (restoring = false)} />{/if}
 
+{#if extending}<AddOns {game} onclose={() => (extending = false)} />{/if}
+
 {#if stopping && job?.kind === 'launch'}
   <Dialog title={`Stop ${game.title}?`} onclose={() => (stopping = false)}>
     <p>Anything you have not saved in the game will be lost.</p>
@@ -166,7 +173,7 @@
 
 {#if confirming}
   <Dialog title={`Uninstall ${game.title}?`} onclose={() => (confirming = false)}>
-    <p>Its game files will be removed from this device.{#if game.inSteam && !game.leavingSteam} Its Steam shortcut stays until you choose Remove from Steam.{/if}</p>
+    <p>Its game files{game.addOns ? ' and add-ons' : ''} will be removed from this device.{#if game.inSteam && !game.leavingSteam} Its Steam shortcut stays until you choose Remove from Steam.{/if}</p>
     <div class="row">
       <Button data-autofocus onclick={() => (confirming = false)}>Cancel</Button>
       <Button variant="danger" onclick={() => { confirming = false; void app.attempt(api.games.uninstall(game.ref)); }}>{removeLabel}</Button>

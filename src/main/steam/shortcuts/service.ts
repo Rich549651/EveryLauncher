@@ -112,9 +112,30 @@ export class SteamService {
     });
   }
 
-  /** Removes what is waiting, in every account. Does nothing while Steam runs. */
+  /** Removes what is waiting, in every account. While Steam runs, it only cleans up after shortcuts that are already gone. */
   applyRemovals(): Promise<RemovedShortcuts> {
-    return this.exclusive(() => this.applyOnce());
+    return this.exclusive(async () => {
+      await this.tidy().catch(() => {}); // tried again next time
+      return this.applyOnce();
+    });
+  }
+
+  /** Cleans up after shortcuts that the user removed in Steam. Records are only made for shortcuts that were seen in its list. */
+  private async tidy(): Promise<void> {
+    const records = (await this.ledger.all()).filter(({ removing }) => !removing);
+    for (const accountId of new Set(records.map((record) => record.accountId))) {
+      const raw = await readIfExists(this.file(accountId));
+      if (!raw) continue; // no list at all says nothing about what the user removed
+      let present: Set<number | null>;
+      try {
+        present = new Set(entriesOf(parseShortcuts(raw)).map(appIdOf));
+      } catch {
+        continue; // Steam may be halfway through writing it
+      }
+      for (const record of records) {
+        if (record.accountId === accountId && !present.has(record.appId)) await this.cleanUp(record);
+      }
+    }
   }
 
   async preview(installed: readonly Game[]): Promise<ShortcutPreview> {
