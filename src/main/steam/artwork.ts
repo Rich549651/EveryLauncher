@@ -85,6 +85,21 @@ export class SteamArtwork {
     return result;
   }
 
+  /** Deletes the pictures of a shortcut that is gone, except those the user chose. */
+  async remove(accountId: number, appId: number): Promise<void> {
+    const dir = join(this.steamRoot, 'userdata', String(accountId), 'config/grid');
+    const records = await this.records();
+    const mine = Object.keys(records).filter((key) => new RegExp(`^${accountId}/${appId}(p|_hero|_logo)?\\.\\w+$`).test(key));
+    if (mine.length === 0) return;
+    for (const key of mine) {
+      const file = join(dir, key.slice(key.indexOf('/') + 1));
+      const data = await readIfExists(file);
+      if (data && hash(data) === records[key]) await rm(file, { force: true });
+      delete records[key];
+    }
+    await atomicWrite(this.recordsFile, JSON.stringify(records));
+  }
+
   private async records(): Promise<Record<string, string>> {
     try {
       return recordsSchema.parse(JSON.parse((await readIfExists(this.recordsFile))?.toString('utf8') ?? '{}'));

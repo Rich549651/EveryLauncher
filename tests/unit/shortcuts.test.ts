@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigStore } from '../../src/main/config/store';
 import { acquireLock } from '../../src/main/runtime/lock';
 import { appIdOf, EMPTY_SHORTCUTS, entriesOf, mergeShortcuts, parseShortcuts } from '../../src/main/steam/shortcuts/merge';
+import type { Runner } from '../../src/main/runtime/spawn';
+import { arrangeCleanup } from '../../src/main/steam/cleanup-unit';
 import { Ledger } from '../../src/main/steam/shortcuts/ledger';
 import { SteamService } from '../../src/main/steam/shortcuts/service';
 import { parseRunArgument } from '../../src/main/steam/shortcuts/shim';
@@ -216,13 +218,13 @@ describe('adding to Steam', () => {
     entriesOf(root).push({ type: 'map', key: raw('2'), value: [{ type: 'uint32', key: raw('appid'), value: appId }, text('exe', exec[1]!), text('ShortcutPath', shim), text('LaunchOptions', exec[2]!)] });
     await writeFile(file(account), serializeBinary(root));
   };
-  const service = (running: boolean, onHelper: (shim: string) => unknown = () => {}) => {
+  const service = (running: boolean, onHelper: (shim: string) => unknown = () => {}, onRemoved?: (accountId: number, appId: number) => Promise<void>) => {
     const exec = vi.fn(async (_helper: string, [shim]: readonly string[]) => {
       await onHelper(shim!);
       return { code: 0, stdout: '' };
     });
     const ledger = new Ledger(join(dir, 'ledger.json'));
-    const options = { steamRoot: dir, shims: join(dir, 'shims'), backups: join(dir, 'backups'), launcher, running: async () => running, exec, timeoutMs: 600 };
+    const options = { steamRoot: dir, shims: join(dir, 'shims'), backups: join(dir, 'backups'), launcher, running: async () => running, exec, timeoutMs: 600, onRemoved };
     return { steam: new SteamService(options, new ConfigStore(join(dir, 'cfg')), ledger), ledger, exec };
   };
   const inSteam = async (steam: SteamService) => (await steam.mark([game]))[0]!.inSteam ?? false;
@@ -274,6 +276,80 @@ describe('adding to Steam', () => {
     const again = service(true, (shim) => steamAdds(shim));
     await again.steam.add(game);
     expect((await ledger.read(1)).map((r) => r.appId)).toEqual([3000000000]);
+  });
+
+  it('removes a shortcut only once Steam is closed, and cleans up after it', async () => {
+    const { steam, ledger } = service(true, (shim) => steamAdds(shim));
+    await steam.add(game);
+    const withGame = await readFile(file(1));
+    expect(await steam.remove(game.ref)).toMatchObject({ removed: 0, waiting: 1 });
+    expect(await readFile(file(1))).toEqual(withGame);
+    expect((await steam.mark([game]))[0]).toMatchObject({ inSteam: true, leavingSteam: true });
+    expect(await steam.preview([])).toMatchObject({ leftover: [], waiting: [expect.any(String)] });
+    await steam.keep(game.ref);
+    expect((await steam.mark([game]))[0]).not.toHaveProperty('leavingSteam');
+    expect(await steam.applyRemovals()).toMatchObject({ removed: 0, waiting: 0 });
+
+    await steam.remove(game.ref);
+    const cleaned: number[][] = [];
+    const closed = service(false, undefined, async (...ids) => void cleaned.push(ids)).steam;
+    expect(await closed.applyRemovals()).toMatchObject({ removed: 1, waiting: 0 });
+    expect(await readFile(file(1))).toEqual(foreignFile());
+    expect(cleaned).toEqual([[1, 3000000000]]);
+    expect(await ledger.read(1)).toEqual([]);
+    expect(await readdir(join(dir, 'shims'))).toEqual([]);
+    expect(await inSteam(steam)).toBe(false);
+    await expect(steam.remove(game.ref)).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it('forgets a waiting shortcut that was removed in Steam, but not a shim another account uses', async () => {
+    const { steam, ledger } = service(true, (shim) => steamAdds(shim));
+    await steam.add(game);
+    await steamAdds(join(dir, 'shims/epic-x.desktop'), 2);
+    await steam.remove(game.ref);
+    await writeFile(file(1), foreignFile());
+    expect(await steam.applyRemovals()).toMatchObject({ removed: 0, waiting: 0 });
+    expect(await ledger.all()).toEqual([]);
+    expect(await readdir(join(dir, 'shims'))).toEqual(['epic-x.desktop']);
+  });
+
+  it('removes what is left over from games that are not installed, and nothing else', async () => {
+    const { steam } = service(false);
+    const other = { ...game, ref: { store: 'ea' as const, id: '7' }, title: 'Other' };
+    await steam.add(game);
+    await steam.add(other);
+    expect(await steam.preview([game])).toMatchObject({ ours: 2, foreign: 2, leftover: ['Other'], waiting: [] });
+    expect(await steam.removeLeftovers([game])).toMatchObject({ removed: 1, waiting: 0 });
+    expect((await steam.mark([game, other])).map(({ inSteam: there }) => there)).toEqual([true, undefined]);
+    expect(bodies(await readFile(file(1))).slice(0, 2)).toEqual(bodies(foreignFile()));
+  });
+
+  it('has the cleanup run before Steam starts, only while it is needed', async () => {
+    const [units, systemUnits] = [join(dir, 'units'), join(dir, 'system')];
+    const calls: string[] = [];
+    const exec: Runner = async (command, args) => {
+      calls.push([command, ...args].join(' '));
+      return { code: 0, stdout: '' };
+    };
+    const program = { exe: '/home/me/app/everylauncher.bin', script: '/home/me/app/resources/app.asar/out/main/cleanup.js' };
+    const arrange = (needed: boolean, changed = {}) => arrangeCleanup(needed, { program, units, systemUnits, run: exec, ...changed });
+    expect(await arrange(true)).toBe(false); // not SteamOS
+    await mkdir(systemUnits);
+    await writeFile(join(systemUnits, 'steam-launcher.service'), '');
+    expect(await arrange(true, { program: undefined })).toBe(false);
+    expect(await arrange(true, { program: { ...program, exe: '/a"b' } })).toBe(false);
+    expect(await arrange(false)).toBe(false);
+    expect(calls).toEqual([]);
+
+    expect([await arrange(true), await arrange(true)]).toEqual([true, true]);
+    const text = await readFile(join(units, 'steam-launcher.service.wants/everylauncher-cleanup.service'), 'utf8'); // through the link
+    expect(text).toContain(`ExecStart="${program.exe}" "${program.script}"\n`);
+    expect(text).toContain('Before=steam-launcher.service\n');
+    await writeFile(join(units, 'other.service'), '');
+    expect(await arrange(false)).toBe(false);
+    expect(await readdir(join(units, 'steam-launcher.service.wants'))).toEqual([]);
+    expect((await readdir(units)).sort()).toEqual(['other.service', 'steam-launcher.service.wants']);
+    expect(new Set(calls)).toEqual(new Set(['systemctl --user daemon-reload']));
   });
 
   it('reads the game from the command line strictly', () => {

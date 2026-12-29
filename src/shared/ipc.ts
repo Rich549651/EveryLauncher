@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type {
-  AppInfo, ArtworkResult, AuthStep, Game, GameDetails, InstallInfo, Job, Result, SaveBackup, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
+  AppInfo, ArtworkResult, AuthStep, Game, GameDetails, InstallInfo, Job, RemovedShortcuts, Result, SaveBackup, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
   StoreStatus,
 } from './domain';
 import { STORE_IDS } from './domain';
@@ -46,6 +46,13 @@ export const requests = {
   'steam:selectAccount': z.int().positive().max(0xffffffff),
   'steam:previewShortcuts': none,
   'steam:addShortcut': gameRefSchema,
+  /** Waits until Steam is closed. */
+  'steam:removeShortcut': gameRefSchema,
+  'steam:keepShortcut': gameRefSchema,
+  /** The same for every game that is not installed. */
+  'steam:removeLeftovers': none,
+  /** Removes what is waiting, if Steam is closed. */
+  'steam:applyRemovals': none,
   'steam:applyArtwork': gameRefSchema,
   'settings:get': none,
   'settings:setArtworkKey': z.string().trim().max(256),
@@ -53,6 +60,7 @@ export const requests = {
   /** Answers the question shown when a game was started from Steam. */
   'app:answer': z.enum(['device', 'cloud', 'skip', 'retry']),
   'app:quit': none,
+  'app:restartDevice': none,
 } as const;
 
 export type Channel = keyof typeof requests;
@@ -88,12 +96,17 @@ export interface Responses {
   'steam:selectAccount': SteamAccounts;
   'steam:previewShortcuts': ShortcutPreview;
   'steam:addShortcut': void;
+  'steam:removeShortcut': RemovedShortcuts;
+  'steam:keepShortcut': void;
+  'steam:removeLeftovers': RemovedShortcuts;
+  'steam:applyRemovals': RemovedShortcuts;
   'steam:applyArtwork': ArtworkResult;
   'settings:get': Settings;
   'settings:setArtworkKey': Settings;
   'app:info': AppInfo;
   'app:answer': void;
   'app:quit': void;
+  'app:restartDevice': void;
 }
 
 export const JOBS_CHANGED = 'jobs:changed';
@@ -139,9 +152,13 @@ export interface EveryLauncherApi {
     selectAccount: Call<'steam:selectAccount'>;
     previewShortcuts: Call<'steam:previewShortcuts'>;
     addShortcut: Call<'steam:addShortcut'>;
+    removeShortcut: Call<'steam:removeShortcut'>;
+    keepShortcut: Call<'steam:keepShortcut'>;
+    removeLeftovers: Call<'steam:removeLeftovers'>;
+    applyRemovals: Call<'steam:applyRemovals'>;
     applyArtwork: Call<'steam:applyArtwork'>;
   };
   /** The artwork key is write-only: the renderer only learns whether one is set. */
   settings: { get: Call<'settings:get'>; setArtworkKey: Call<'settings:setArtworkKey'> };
-  app: { info: Call<'app:info'>; answer: Call<'app:answer'>; quit: Call<'app:quit'> };
+  app: { info: Call<'app:info'>; answer: Call<'app:answer'>; quit: Call<'app:quit'>; restartDevice: Call<'app:restartDevice'> };
 }

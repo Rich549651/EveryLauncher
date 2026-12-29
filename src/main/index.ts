@@ -1,4 +1,5 @@
 import { app, nativeImage, protocol, type BrowserWindow } from 'electron';
+import { join } from 'node:path';
 import type { GameRef, JobKind, SaveChoice, SaveQuestion, StoreId, StoreState } from '../shared/domain';
 import { JOBS_CHANGED } from '../shared/ipc';
 import { Covers } from './artwork/covers';
@@ -19,6 +20,7 @@ import { run } from './runtime/spawn';
 import { GOGDL, LEGENDARY, ToolManager, UMU } from './runtime/tools';
 import { SaveQuestionError, SaveSync } from './saves/sync';
 import { SteamArtwork } from './steam/artwork';
+import { arrangeCleanup } from './steam/cleanup-unit';
 import { Ledger } from './steam/shortcuts/ledger';
 import { SteamService } from './steam/shortcuts/service';
 import { parseRunArgument } from './steam/shortcuts/shim';
@@ -107,7 +109,19 @@ function createHandlers(stores: StoreRegistry): Handlers {
   const config = new ConfigStore(paths.config);
   const storage = new Storage(paths.games);
   const launcher = process.env['APPIMAGE'] ?? (app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_APPIMAGE']);
-  const steam = new SteamService({ ...paths, launcher }, config, new Ledger(paths.ledger));
+  // Only the unpacked copy (see packaging/launch.sh) is still there after a restart.
+  const unpacked = app.isPackaged && process.execPath.startsWith(join(paths.data, 'app/'));
+  const program = unpacked ? { exe: process.execPath, script: join(app.getAppPath(), 'out/main/cleanup.js') } : undefined;
+  const steam = new SteamService(
+    {
+      ...paths,
+      launcher,
+      onRemoved: (account, appId) => artwork.remove(account, appId),
+      onWaiting: (waiting) => arrangeCleanup(waiting, { program, units: paths.units, run }),
+    },
+    config,
+    new Ledger(paths.ledger),
+  );
   const artwork = new SteamArtwork(paths.steamRoot, paths.artworkRecords, { download: downloadStoreImage, crop });
   const testLogin = app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_LOGIN'];
   const details = new Details(paths.details, testLogin ? `${testLogin}/gog/artwork` : GOG_ENDPOINTS.artwork, {
@@ -175,6 +189,8 @@ function createHandlers(stores: StoreRegistry): Handlers {
       if (kind === 'setup' && finished) void setupJob('open', id).catch(() => {});
     });
   };
+
+  const installedGames = async () => (await stores.library(false)).filter((game) => game.installed && !stores.get(game.ref.store).demo);
 
   return {
     'stores:list': () => stores.list(),
@@ -252,7 +268,11 @@ function createHandlers(stores: StoreRegistry): Handlers {
     'jobs:cancel': async (id) => jobs.cancel(id),
     'steam:accounts': () => steam.accounts(),
     'steam:selectAccount': (id) => steam.selectAccount(id),
-    'steam:previewShortcuts': async () => steam.preview((await stores.library(false)).filter((game) => game.installed && !stores.get(game.ref.store).demo)),
+    'steam:previewShortcuts': async () => steam.preview(await installedGames()),
+    'steam:removeShortcut': (ref) => steam.remove(ref),
+    'steam:keepShortcut': (ref) => steam.keep(ref),
+    'steam:removeLeftovers': async () => steam.removeLeftovers(await installedGames()),
+    'steam:applyRemovals': () => steam.applyRemovals(),
     'steam:addShortcut': async (ref) => {
       const game = await stores.game(ref);
       if (!game.installed || stores.get(ref.store).demo) throw new AppError('unavailable', 'Only installed games can be added to Steam.');
@@ -269,6 +289,10 @@ function createHandlers(stores: StoreRegistry): Handlers {
     'app:info': async () => ({ version: app.getVersion() }),
     'app:answer': async (choice) => answer?.(choice),
     'app:quit': async () => app.quit(),
+    'app:restartDevice': async () => {
+      const { code } = await run('systemctl', ['reboot'], { signal: AbortSignal.timeout(10_000) }).catch(() => ({ code: 1 }));
+      if (code !== 0) throw new AppError('unavailable', 'It could not be restarted from here. Use Restart in the Steam menu.');
+    },
   };
 }
 

@@ -189,7 +189,43 @@ test('signs in through the store page and shows the library', async ({ epic: { a
   await expect(button('Cancel')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
-  await expect(button('Install')).toBeFocused();
+  await expect(button('Install')).toBeVisible();
+
+  // Its shortcut can still be removed. Steam is not running here, so that happens at once.
+  // Where the focus is now depends on how long uninstalling took.
+  await button('Install').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(button('Remove from Steam')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button('Cancel')).toBeFocused();
+  await shot(page, 'epic-remove-shortcut');
+  // While Steam runs, it offers to restart the device.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('steam:removeShortcut');
+    ipcMain.handle('steam:removeShortcut', () => ({ ok: true, data: { removed: 0, waiting: 1, restartHelps: true } }));
+  });
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(button('Later')).toBeFocused();
+  await shot(page, 'epic-restart');
+  await page.keyboard.press('ArrowRight');
+  await expect(button('Restart now')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(button('Later')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Settings offers the same for every game that is no longer installed.
+  await page.keyboard.press('q');
+  await button('Preview Steam shortcuts').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('For games that are not installed: Apple Test.')).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(button('Remove these from Steam')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toContainText('Removed 1 shortcut from Steam');
+  await expect(button('Remove these from Steam')).toHaveCount(0);
+  expect((await readFile(join(root, 'steam/userdata/1/config/shortcuts.vdf'))).toString('latin1')).not.toContain('epic');
+  expect(await readdir(grid)).toEqual([]);
 });
 
 test('offers another try when a description cannot be loaded', async ({ epic: { app, page, gog } }) => {

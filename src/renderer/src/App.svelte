@@ -67,6 +67,17 @@
   <SaveDialog title={app.asking.label} question={app.asking.question} playing={app.asking.kind === 'launch'} onchoose={(choice) => app.answer(choice)} onclose={() => (app.asking = undefined)} />
 {/if}
 
+{#if app.restarting}
+  <Dialog title="Restart to finish?" onclose={() => (app.restarting = false)}>
+    <p>Steam only lets go of the shortcut when it starts again. It will be gone from your Steam library after your device restarts.</p>
+    {#if app.jobs.some((job) => job.state === 'running')}<p>Activity in progress will be stopped.</p>{/if}
+    <div class="row">
+      <Button data-autofocus onclick={() => (app.restarting = false)}>Later</Button>
+      <Button variant="primary" onclick={() => { app.restarting = false; void app.attempt(api.app.restartDevice()); }}>Restart now</Button>
+    </div>
+  </Dialog>
+{/if}
+
 {#if exiting}
   <Dialog title="Exit EveryLauncher?" onclose={() => (exiting = false)}>
     {#if app.jobs.some((job) => job.state === 'running')}<p>Activity in progress will be stopped.</p>{/if}

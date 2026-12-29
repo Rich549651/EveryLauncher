@@ -37,6 +37,10 @@
   async function check() {
     preview = await app.attempt(api.steam.previewShortcuts());
   }
+  async function remove(request: ReturnType<typeof api.steam.applyRemovals>) {
+    await app.removed(request);
+    await check();
+  }
   async function saveKey(value: string) {
     const next = await app.attempt(api.settings.setArtworkKey(value));
     if (!next) return;
@@ -75,6 +79,14 @@
             Found {preview.total} shortcuts: {preview.foreign} from other tools (left unchanged) and {preview.ours} from EveryLauncher.
             Installed games not yet in Steam: {preview.wouldAdd.length}. This is a preview; nothing was written.
           </p>
+          {#if preview.leftover.length > 0}
+            <p>For games that are not installed: {preview.leftover.join(', ')}.</p>
+            <div><Button onclick={() => remove(api.steam.removeLeftovers())}>Remove these from Steam</Button></div>
+          {/if}
+          {#if preview.waiting.length > 0}
+            <p>Gone from Steam after a restart: {preview.waiting.join(', ')}.</p>
+            <div><Button onclick={() => remove(api.steam.applyRemovals())}>Finish removing</Button></div>
+          {/if}
         {/if}
       {/if}
     {/if}

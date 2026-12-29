@@ -58,6 +58,11 @@ export function appIdOf(entry: Entry): number | null {
   return node?.type === 'uint32' ? node.value : null;
 }
 
+export function nameOf(entry: Entry): string {
+  const node = findKey(entry.value, 'appname');
+  return node?.type === 'string' ? node.value.toString('utf8') : '';
+}
+
 /** The `.desktop` file a shortcut was made from. */
 export function shimOf(entry: Entry): string | null {
   const node = findKey(entry.value, 'ShortcutPath');

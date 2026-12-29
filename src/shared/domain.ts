@@ -17,6 +17,8 @@ export interface Game {
   update?: 'available' | 'unfinished';
   /** Has a shortcut in the selected Steam account. */
   inSteam?: boolean;
+  /** That shortcut is removed the next time Steam starts, or as soon as it is closed. */
+  leavingSteam?: boolean;
   /** Its saves are kept in the store's cloud. `waiting`: played since they were last synced. */
   cloudSaves?: 'on' | 'waiting';
   /** A picture is available at `cover://art/<store>/<id>`. */
@@ -144,6 +146,17 @@ export interface ShortcutPreview {
   foreign: number;
   /** Titles that would be added. Nothing is written. */
   wouldAdd: string[];
+  /** Titles of our shortcuts for games that are not installed, and of those that are waiting to be removed. */
+  leftover: string[];
+  waiting: string[];
+}
+
+export interface RemovedShortcuts {
+  removed: number;
+  /** Still there, because Steam is running. */
+  waiting: number;
+  /** Restarting the device removes those. */
+  restartHelps: boolean;
 }
 
 export interface ArtworkResult {

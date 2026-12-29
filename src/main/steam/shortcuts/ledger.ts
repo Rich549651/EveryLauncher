@@ -10,6 +10,8 @@ const schema = z.strictObject({
       accountId: z.int().positive(),
       appId: z.int().positive().max(0xffffffff),
       game: gameRefSchema,
+      /** To be removed as soon as Steam is closed. */
+      removing: z.literal(true).optional(),
     }),
   ),
 });
@@ -21,6 +23,10 @@ export class Ledger {
 
   async read(accountId: number): Promise<LedgerEntry[]> {
     return (await this.load()).filter((entry) => entry.accountId === accountId);
+  }
+
+  async all(): Promise<LedgerEntry[]> {
+    return this.load();
   }
 
   async record(entry: LedgerEntry): Promise<void> {

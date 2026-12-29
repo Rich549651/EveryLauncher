@@ -123,6 +123,16 @@ describe('Steam artwork', () => {
       return reply({ data: [] }, 404);
     });
 
+  it('deletes only its own pictures of a removed shortcut', async () => {
+    const { artwork } = setup();
+    await artwork.apply(target, null);
+    await artwork.apply({ ...target, appId: 300000000 }, null);
+    await writeFile(join(grid(), '3000000000_hero.jpg'), 'mine');
+    await writeFile(join(grid(), '3000000000_logo.png'), 'mine too');
+    await artwork.remove(1, 3000000000);
+    expect((await readdir(grid())).sort()).toEqual(['300000000.jpg', '3000000000_hero.jpg', '3000000000_logo.png', '300000000_hero.jpg', '300000000p.jpg']);
+  });
+
   it('uses the store pictures without a key, downloading each once', async () => {
     const { artwork, download } = setup();
     expect(await artwork.apply(target, null)).toEqual({ saved: 3, kept: 0, keyRejected: false });

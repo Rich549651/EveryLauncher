@@ -33,6 +33,7 @@ export function resolvePaths(env: NodeJS.ProcessEnv, home = homedir()) {
     backups: join(data, 'backups'),
     saves: join(data, 'saves'),
     shims: join(data, 'shims'),
+    units: join(home, '.config/systemd/user'),
     electron: join(data, 'electron'),
     electronRun: join(data, 'electron-run'),
   };

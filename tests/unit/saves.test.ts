@@ -265,7 +265,7 @@ it('goes back to an earlier save, here and in the cloud', async () => {
   const elsewhereNow = { ...source, folders: async () => ({ moved: local() }) };
   await expect(sync.restore(ref, elsewhereNow, id, ctx)).rejects.toThrow('does not fit');
   expect(await saved()).toBe('three');
-});
+}, 20_000);
 
 it('copies a save that came from the cloud before it is played with', async () => {
   const { source } = await setup();

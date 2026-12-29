@@ -45,10 +45,14 @@ const api: EveryLauncherApi = {
     selectAccount: call('steam:selectAccount'),
     previewShortcuts: call('steam:previewShortcuts'),
     addShortcut: call('steam:addShortcut'),
+    removeShortcut: call('steam:removeShortcut'),
+    keepShortcut: call('steam:keepShortcut'),
+    removeLeftovers: call('steam:removeLeftovers'),
+    applyRemovals: call('steam:applyRemovals'),
     applyArtwork: call('steam:applyArtwork'),
   },
   settings: { get: call('settings:get'), setArtworkKey: call('settings:setArtworkKey') },
-  app: { info: call('app:info'), answer: call('app:answer'), quit: call('app:quit') },
+  app: { info: call('app:info'), answer: call('app:answer'), quit: call('app:quit'), restartDevice: call('app:restartDevice') },
 };
 
 contextBridge.exposeInMainWorld('everylauncher', api);

@@ -1,4 +1,4 @@
-import type { Game, GameRef, Job, Result, SaveChoice, StoreInfo } from '../../shared/domain';
+import type { Game, GameRef, Job, RemovedShortcuts, Result, SaveChoice, StoreInfo } from '../../shared/domain';
 
 export const api = window.everylauncher;
 
@@ -23,6 +23,8 @@ class AppState {
   installing = $state.raw<Game>();
   /** Ended job that needs a decision about saves. */
   asking = $state.raw<Job>();
+  /** Shortcuts can be removed by restarting the device. */
+  restarting = $state(false);
   toast = $state('');
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -65,6 +67,20 @@ class AppState {
     if (ref) void this.attempt((kind === 'launch' ? api.games.launch : api.games.syncSaves)({ ref, ...(choice && { saves: choice }) }));
   }
 
+  /** Tells what happened to shortcuts that were to be removed. */
+  async removed(request: Promise<Result<RemovedShortcuts>>, explain = true): Promise<void> {
+    const result = await this.attempt(request);
+    if (!result) return;
+    if (result.removed > 0) {
+      this.notify(result.removed === 1 ? 'Removed 1 shortcut from Steam' : `Removed ${result.removed} shortcuts from Steam`);
+      await this.reload();
+    } else if (explain) {
+      if (result.waiting > 0 && result.restartHelps) this.restarting = true;
+      else this.notify(result.waiting > 0 ? 'Will be removed the next time EveryLauncher opens without Steam' : 'There is nothing to remove');
+      await this.reload();
+    }
+  }
+
   notify(message: string): void {
     this.toast = message;
     clearTimeout(this.toastTimer);
@@ -74,6 +90,7 @@ class AppState {
   start(): () => void {
     // Show the saved library at once, then look for new games.
     void this.reload().then(() => this.reload(true));
+    void this.removed(api.steam.applyRemovals(), false);
     void unwrap(api.jobs.list()).then((jobs) => (this.jobs = jobs), () => {});
     return api.jobs.onChanged((jobs) => {
       // Quick jobs can finish before we ever see them running, so look for newly finished ones.

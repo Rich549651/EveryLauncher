@@ -12,6 +12,7 @@
   let confirming = $state(false);
   let stopping = $state(false);
   let restoring = $state(false);
+  let removing = $state(false);
   let adding = $state(false);
   let updating = $state(false);
   let details = $state.raw<Load<GameDetails>>({ state: 'loading' });
@@ -71,6 +72,10 @@
     const text = saved > 0 ? 'artwork saved' : kept > 0 ? 'your own artwork was kept' : 'no artwork was found';
     app.notify(`${done || game.title}: ${text}${keyRejected ? '. SteamGridDB did not accept your key' : ''}`);
   }
+  async function keepInSteam() {
+    await app.attempt(api.steam.keepShortcut(game.ref));
+    await app.reload();
+  }
   async function discard() {
     await app.attempt(api.games.discard(game.ref));
     await app.reload();
@@ -88,7 +93,7 @@
     {store?.name ?? game.ref.store} · {game.installed ? 'Installed' : game.partial ? 'Partly downloaded' : 'Not installed'}
     {#if game.sizeBytes}· {formatSize(game.sizeBytes)}{/if}
     {#if game.update === 'available'}· Update available{/if}
-    {#if game.inSteam}· In Steam{/if}
+    {#if game.inSteam}· {game.leavingSteam ? 'In Steam until the next restart' : 'In Steam'}{/if}
     {#if game.cloudSaves}· {game.cloudSaves === 'waiting' ? 'Cloud saves not synced yet' : 'Cloud saves'}{/if}
     {#if store?.demo}· Demo data{/if}
   </p>
@@ -105,7 +110,9 @@
         {#if primary}<Button variant="primary" data-autofocus onclick={primary.run}>{primary.label}</Button>{/if}
         {#if game.update === 'available'}<Button onclick={() => app.attempt(api.games.update(game.ref))}>Update</Button>{/if}
         {#if game.installed && !game.inSteam && store && !store.demo}<Button onclick={addToSteam}>{adding ? 'Adding to Steam' : 'Add to Steam'}</Button>{/if}
-        {#if game.installed && game.inSteam}<Button onclick={() => updateArtwork()}>{updating ? 'Updating artwork' : 'Update Steam artwork'}</Button>{/if}
+        {#if game.installed && game.inSteam && !game.leavingSteam}<Button onclick={() => updateArtwork()}>{updating ? 'Updating artwork' : 'Update Steam artwork'}</Button>{/if}
+        {#if game.leavingSteam}<Button onclick={keepInSteam}>Keep in Steam</Button>
+        {:else if game.inSteam}<Button onclick={() => (removing = true)}>Remove from Steam</Button>{/if}
         {#if game.installed && game.cloudSaves === 'waiting'}<Button onclick={() => app.attempt(api.games.syncSaves({ ref: game.ref }))}>Sync saves</Button>{/if}
         {#if game.installed && game.cloudSaves}<Button onclick={() => (restoring = true)}>Save backups</Button>{/if}
         {#if game.installed}<Button onclick={uninstall}>{removeLabel}</Button>{/if}
@@ -147,9 +154,19 @@
   </Dialog>
 {/if}
 
+{#if removing}
+  <Dialog title={`Remove ${game.title} from Steam?`} onclose={() => (removing = false)}>
+    <p>Only its shortcut and artwork in Steam are removed, not the game or your saves.</p>
+    <div class="row">
+      <Button data-autofocus onclick={() => (removing = false)}>Cancel</Button>
+      <Button variant="danger" onclick={() => { removing = false; void app.removed(api.steam.removeShortcut(game.ref)); }}>Remove from Steam</Button>
+    </div>
+  </Dialog>
+{/if}
+
 {#if confirming}
   <Dialog title={`Uninstall ${game.title}?`} onclose={() => (confirming = false)}>
-    <p>Its game files will be removed from this device.{#if game.inSteam} Its Steam shortcut stays until you remove it in Steam.{/if}</p>
+    <p>Its game files will be removed from this device.{#if game.inSteam && !game.leavingSteam} Its Steam shortcut stays until you choose Remove from Steam.{/if}</p>
     <div class="row">
       <Button data-autofocus onclick={() => (confirming = false)}>Cancel</Button>
       <Button variant="danger" onclick={() => { confirming = false; void app.attempt(api.games.uninstall(game.ref)); }}>{removeLabel}</Button>

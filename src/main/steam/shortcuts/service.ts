@@ -1,14 +1,15 @@
+import { rm } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
-import type { Game, GameRef, ShortcutPreview, SteamAccounts } from '../../../shared/domain';
+import type { Game, GameRef, RemovedShortcuts, ShortcutPreview, SteamAccounts } from '../../../shared/domain';
 import { AppError } from '../../errors';
 import type { ConfigStore } from '../../config/store';
 import { readIfExists } from '../../runtime/fs';
 import { run, type Runner } from '../../runtime/spawn';
 import { chooseAccount, readAccounts } from '../accounts';
 import { isSteamRunning } from '../process';
-import type { Ledger } from './ledger';
-import { appIdOf, EMPTY_SHORTCUTS, entriesOf, isOurs, mergeShortcuts, parseShortcuts, shimOf } from './merge';
+import type { Ledger, LedgerEntry } from './ledger';
+import { appIdOf, EMPTY_SHORTCUTS, entriesOf, isOurs, mergeShortcuts, nameOf, parseShortcuts, shimOf } from './merge';
 import { gameKey, runOptions, shimPath, writeShim } from './shim';
 import { backUp, writeShortcuts } from './writer';
 
@@ -25,10 +26,14 @@ export interface SteamOptions {
   exec?: Runner;
   /** How long Steam gets to save a new shortcut. */
   timeoutMs?: number;
+  /** Called with whether some still have to wait for Steam to close. Returns whether restarting the device will do. */
+  onWaiting?: (waiting: boolean) => Promise<boolean>;
+  /** Called for each shortcut that is gone, to clean up after it. */
+  onRemoved?: (accountId: number, appId: number) => Promise<void>;
 }
 
 export class SteamService {
-  private adding = false;
+  private busy = false;
 
   constructor(
     private readonly options: SteamOptions,
@@ -53,8 +58,12 @@ export class SteamService {
     try {
       const { selectedId } = await this.accounts();
       if (selectedId === null) return games;
-      const shims = await this.shims(selectedId);
-      return games.map((game) => (shims.has(shimPath(this.options.shims, game.ref)) ? { ...game, inSteam: true } : game));
+      const [shims, records] = await Promise.all([this.shims(selectedId), this.ledger.read(selectedId)]);
+      const removing = new Set(records.filter((record) => record.removing).map(({ appId }) => appId));
+      return games.map((game) => {
+        const appId = shims.get(shimPath(this.options.shims, game.ref));
+        return appId === undefined ? game : { ...game, inSteam: true, ...(removing.has(appId) && { leavingSteam: true }) };
+      });
     } catch {
       return games;
     }
@@ -67,31 +76,121 @@ export class SteamService {
     return appId === undefined ? null : { accountId, appId };
   }
 
-  async add(game: Game): Promise<void> {
-    if (this.adding) throw new AppError('conflict', 'Another game is being added to Steam.', true);
-    this.adding = true;
-    try {
-      await this.addOnce(game);
-    } finally {
-      this.adding = false;
-    }
+  add(game: Game): Promise<void> {
+    return this.exclusive(() => this.addOnce(game));
+  }
+
+  /** Removes the shortcut of a game, or notes that it has to go once Steam is closed. */
+  remove(ref: GameRef): Promise<RemovedShortcuts> {
+    return this.exclusive(async () => {
+      const accountId = await this.selected();
+      const appId = (await this.shims(accountId)).get(shimPath(this.options.shims, ref));
+      const record = (await this.ledger.read(accountId)).find((r) => r.appId === appId);
+      if (!record) throw new AppError('not-found', 'EveryLauncher did not add a shortcut for this game.');
+      await this.ledger.record({ ...record, removing: true });
+      return this.applyOnce();
+    });
+  }
+
+  /** Removes our shortcuts for every game that is not installed. */
+  removeLeftovers(installed: readonly Game[]): Promise<RemovedShortcuts> {
+    return this.exclusive(async () => {
+      const accountId = await this.selected();
+      for (const { record } of (await this.ours(accountId)).filter(isLeftover(installed))) await this.ledger.record({ ...record, removing: true });
+      return this.applyOnce();
+    });
+  }
+
+  /** Changes the mind about removing one that is still waiting. */
+  keep(ref: GameRef): Promise<void> {
+    return this.exclusive(async () => {
+      const accountId = await this.selected();
+      for (const { removing, ...record } of await this.ledger.read(accountId)) {
+        if (removing && gameKey(record.game) === gameKey(ref)) await this.ledger.record(record);
+      }
+      await this.options.onWaiting?.((await this.ledger.all()).some(({ removing }) => removing));
+    });
+  }
+
+  /** Removes what is waiting, in every account. Does nothing while Steam runs. */
+  applyRemovals(): Promise<RemovedShortcuts> {
+    return this.exclusive(() => this.applyOnce());
   }
 
   async preview(installed: readonly Game[]): Promise<ShortcutPreview> {
     const accountId = await this.selected();
-    const records = await this.ledger.read(accountId);
-    const owner = { ledgerIds: new Set(records.map((r) => r.appId)), shimsDir: this.options.shims };
-    const entries = entriesOf(parseShortcuts(await this.read(accountId)));
-    const ours = entries.filter((entry) => isOurs(entry, owner)).length;
+    const total = entriesOf(parseShortcuts(await this.read(accountId))).length;
+    const ours = await this.ours(accountId);
     const shims = await this.shims(accountId);
     return {
       accountId,
       steamRunning: await this.running(),
-      total: entries.length,
-      ours,
-      foreign: entries.length - ours,
+      total,
+      ours: ours.length,
+      foreign: total - ours.length,
       wouldAdd: installed.filter(({ ref }) => !shims.has(shimPath(this.options.shims, ref))).map(({ title }) => title),
+      leftover: ours.filter(isLeftover(installed)).map(({ title }) => title),
+      waiting: ours.filter(({ record }) => record.removing).map(({ title }) => title),
     };
+  }
+
+  private async exclusive<T>(work: () => Promise<T>): Promise<T> {
+    if (this.busy) throw new AppError('conflict', 'Another Steam shortcut is being changed.', true);
+    this.busy = true;
+    try {
+      return await work();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async applyOnce(): Promise<RemovedShortcuts> {
+    const result: RemovedShortcuts = { removed: 0, waiting: 0, restartHelps: false };
+    const marked = (await this.ledger.all()).filter(({ removing }) => removing);
+    for (const accountId of new Set(marked.map((record) => record.accountId))) {
+      const records = marked.filter((record) => record.accountId === accountId);
+      let present = await this.ours(accountId);
+      const wanted = records.map(({ appId }) => appId).filter((id) => present.some(({ record }) => record.appId === id));
+      if (wanted.length > 0 && !(await this.running())) {
+        await writeShortcuts({
+          file: this.file(accountId),
+          backupDir: join(this.options.backups, String(accountId)),
+          isSteamRunning: () => this.running(),
+          mutate: (current) => mergeShortcuts(current, { remove: wanted }, { ledgerIds: new Set(wanted), shimsDir: this.options.shims }).data,
+        });
+        present = await this.ours(accountId);
+        result.removed += wanted.length;
+      }
+      // Also cleans up after those the user removed in Steam meanwhile.
+      for (const record of records) {
+        if (present.some((entry) => entry.record.appId === record.appId)) result.waiting++;
+        else await this.cleanUp(record);
+      }
+    }
+    result.restartHelps = (await this.options.onWaiting?.(result.waiting > 0).catch(() => false)) ?? false;
+    return result;
+  }
+
+  private async cleanUp({ accountId, appId, game }: LedgerEntry): Promise<void> {
+    await this.options.onRemoved?.(accountId, appId).catch(() => {}); // only pictures
+    const shim = shimPath(this.options.shims, game);
+    // Every account uses the same file. When in doubt it stays.
+    const accounts = await readAccounts(this.options.steamRoot).catch(() => null);
+    const used = await Promise.all((accounts ?? []).map(async (account) => (await this.shims(account.accountId)).has(shim))).catch(() => [true]);
+    if (accounts && !used.includes(true)) await rm(shim, { force: true });
+    await this.ledger.forget(accountId, appId);
+  }
+
+  /** The shortcuts we made, with what we know about them. */
+  private async ours(accountId: number): Promise<{ record: LedgerEntry; title: string }[]> {
+    const records = await this.ledger.read(accountId);
+    const owner = { ledgerIds: new Set(records.map((r) => r.appId)), shimsDir: this.options.shims };
+    return entriesOf(parseShortcuts(await this.read(accountId)))
+      .filter((entry) => isOurs(entry, owner))
+      .map((entry) => {
+        const record = records.find((r) => r.appId === appIdOf(entry))!;
+        return { record, title: nameOf(entry) || gameKey(record.game) };
+      });
   }
 
   private async addOnce({ ref, title }: Game): Promise<void> {
@@ -181,3 +280,8 @@ export class SteamService {
     return (this.options.running ?? isSteamRunning)();
   }
 }
+
+const isLeftover =
+  (installed: readonly Game[]) =>
+  ({ record }: { record: LedgerEntry }): boolean =>
+    !record.removing && !installed.some(({ ref }) => gameKey(ref) === gameKey(record.game));
