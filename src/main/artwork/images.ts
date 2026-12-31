@@ -22,6 +22,8 @@ export function imageType(data: Uint8Array): ImageFile['type'] | null {
 export async function downloadImage(url: string, allowed: (url: URL) => boolean, get: typeof fetch = fetch): Promise<ImageFile> {
   if (!allowed(new URL(url))) throw new Error('Unexpected image host');
   const response = await get(url, { signal: AbortSignal.timeout(TIMEOUT) });
+  // The server may have sent us on to another one.
+  if (response.url && !allowed(new URL(response.url))) throw new Error('Unexpected image host');
   if (!response.ok || Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error(`HTTP ${response.status}`);
   const data = Buffer.from(await response.arrayBuffer());
   const type = imageType(data);

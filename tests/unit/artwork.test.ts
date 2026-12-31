@@ -27,6 +27,8 @@ it('only accepts real pictures from expected hosts', async () => {
     await expect(downloadImage(url, allowed, never)).rejects.toThrow('host');
     expect(never).not.toHaveBeenCalled();
   }
+  const redirected = Object.defineProperty(reply(png()), 'url', { value: 'https://evil.test/a' });
+  await expect(downloadImage('https://cdn1.epicgames.com/a', allowed, async () => redirected)).rejects.toThrow('host');
   expect(imageType(Buffer.from('GIF89a'))).toBeNull();
 });
 
