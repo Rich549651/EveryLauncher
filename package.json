@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Controller-first multi-store game launcher for SteamOS Game Mode",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
