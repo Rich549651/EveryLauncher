@@ -1,7 +1,7 @@
 {
   "name": "everylauncher",
   "productName": "EveryLauncher",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Controller-first multi-store game launcher for SteamOS Game Mode",
   "private": true,
   "license": "MIT",
