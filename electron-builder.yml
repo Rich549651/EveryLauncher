@@ -9,5 +9,6 @@ toolsets: { appimage: 1.0.3 }
 linux:
   target: [AppImage]
   category: Game
+  icon: src/shared/icon.png
   # Fixed name: the deploy command must always match exactly one file.
   artifactName: EveryLauncher.AppImage

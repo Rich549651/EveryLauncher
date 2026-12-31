@@ -15,6 +15,9 @@ export interface ShortcutSpec {
   launchOptions: string;
   /** The `.desktop` file it came from, as Steam records it. */
   shortcutPath?: string;
+  icon?: string;
+  /** For EveryLauncher itself, which is not one of the games we manage. */
+  standalone?: boolean;
 }
 
 export interface ShortcutChanges {
@@ -61,6 +64,15 @@ export function appIdOf(entry: Entry): number | null {
 export function nameOf(entry: Entry): string {
   const node = findKey(entry.value, 'appname');
   return node?.type === 'string' ? node.value.toString('utf8') : '';
+}
+
+/** Whether this starts just this program, as when the user added it in Steam. */
+export function startsPlainly(entry: Entry, exe: string): boolean {
+  const text = (key: string) => {
+    const node = findKey(entry.value, key);
+    return node?.type === 'string' ? node.value.toString('utf8') : '';
+  };
+  return text('exe').replace(/^"([^"]*)"$/, '$1') === exe && text('LaunchOptions').trim() === '';
 }
 
 /** The `.desktop` file a shortcut was made from. */
@@ -112,7 +124,11 @@ export function mergeShortcuts(data: Buffer, changes: ShortcutChanges, owner: Ow
     const appId = newAppId(spec, used);
     used.add(appId);
     added.push(appId);
-    return newEntry(appId, spec);
+    const entry = newEntry(appId, spec);
+    if (!spec.standalone && !isOurs(entry, { ...owner, ledgerIds: new Set([appId]) })) {
+      throw new AppError('internal', 'We could not recognise this shortcut as ours later, so nothing was written.');
+    }
+    return entry;
   });
 
   const after = [...before.filter((entry) => !removed.has(entry)), ...fresh];
@@ -122,9 +138,10 @@ export function mergeShortcuts(data: Buffer, changes: ShortcutChanges, owner: Ow
   const output = serializeBinary(root);
 
   // Last line of defence: re-read our own output and compare everyone else's entries byte for byte.
-  const nowOwned = { ...owner, ledgerIds: new Set([...owner.ledgerIds, ...added]) };
-  const foreignAfter = foreignBytes(entriesOf(parseShortcuts(output)), nowOwned);
-  if (foreignAfter.length !== foreignBefore.length || !foreignAfter.every((b, i) => b.equals(foreignBefore[i]!))) {
+  // New entries come last, and are the only ones that are left out.
+  const written = entriesOf(parseShortcuts(output));
+  const foreignAfter = foreignBytes(written.slice(0, before.length - removed.size), owner);
+  if (written.length !== after.length || foreignAfter.length !== foreignBefore.length || !foreignAfter.every((b, i) => b.equals(foreignBefore[i]!))) {
     throw new AppError('internal', 'The merge would have changed other shortcuts, so nothing was written.');
   }
   return { data: output, added };
@@ -161,7 +178,7 @@ function newEntry(appId: number, spec: ShortcutSpec): Entry {
     key: Buffer.alloc(0),
     value: [
       int('appid', appId), text('appname', spec.name), text('exe', quote(spec.exe)),
-      text('StartDir', quote(spec.startDir)), text('icon'), text('ShortcutPath', spec.shortcutPath),
+      text('StartDir', quote(spec.startDir)), text('icon', spec.icon), text('ShortcutPath', spec.shortcutPath),
       text('LaunchOptions', spec.launchOptions), int('IsHidden'), int('AllowDesktopConfig', 1),
       int('AllowOverlay', 1), int('OpenVR'), int('Devkit'), text('DevkitGameID'),
       int('DevkitOverrideAppID'), int('LastPlayTime'), text('FlatpakAppID'), text('sortas'),

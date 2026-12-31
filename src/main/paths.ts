@@ -4,8 +4,15 @@ import { join } from 'node:path';
 /** Resolved at runtime. The overrides exist for tests and never point at real data by default. */
 export function resolvePaths(env: NodeJS.ProcessEnv, home = homedir()) {
   const data = env['EVERYLAUNCHER_DATA_DIR'] ?? join(home, '.local/share/EveryLauncher');
+  const base = env['EVERYLAUNCHER_HOME'] ?? home;
   return {
     data,
+    /** See install.ts. */
+    app: {
+      target: join(base, 'Applications/EveryLauncher.AppImage'),
+      menuEntry: join(base, '.local/share/applications/everylauncher.desktop'),
+      icon: join(data, 'icon.png'),
+    },
     steamRoot: env['EVERYLAUNCHER_STEAM_ROOT'] ?? join(home, '.local/share/Steam'),
     config: join(data, 'config'),
     ledger: join(data, 'state/shortcuts.json'),

@@ -55,7 +55,15 @@ const api: EveryLauncherApi = {
     applyArtwork: call('steam:applyArtwork'),
   },
   settings: { get: call('settings:get'), setArtworkKey: call('settings:setArtworkKey') },
-  app: { info: call('app:info'), answer: call('app:answer'), quit: call('app:quit'), restartDevice: call('app:restartDevice') },
+  app: {
+    info: call('app:info'),
+    install: call('app:install'),
+    openInstalled: call('app:openInstalled'),
+    addToSteam: call('app:addToSteam'),
+    answer: call('app:answer'),
+    quit: call('app:quit'),
+    restartDevice: call('app:restartDevice'),
+  },
 };
 
 contextBridge.exposeInMainWorld('everylauncher', api);

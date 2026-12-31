@@ -9,7 +9,7 @@ import { run, type Runner } from '../../runtime/spawn';
 import { chooseAccount, readAccounts } from '../accounts';
 import { isSteamRunning } from '../process';
 import type { Ledger, LedgerEntry } from './ledger';
-import { appIdOf, EMPTY_SHORTCUTS, entriesOf, isOurs, mergeShortcuts, nameOf, parseShortcuts, shimOf } from './merge';
+import { appIdOf, EMPTY_SHORTCUTS, entriesOf, isOurs, mergeShortcuts, nameOf, parseShortcuts, shimOf, startsPlainly, type ShortcutSpec } from './merge';
 import { gameKey, runOptions, shimPath, writeShim } from './shim';
 import { backUp, writeShortcuts } from './writer';
 
@@ -214,8 +214,25 @@ export class SteamService {
       });
   }
 
+  /**
+   * Adds EveryLauncher itself, or finds the shortcut it already has, also one that the user made. It is not
+   * recorded as ours, so it is never removed along with those of games.
+   */
+  addLauncher(launcher: string, menuEntry: string, icon: string): Promise<{ accountId: number; appId: number; name: string; added: boolean }> {
+    return this.exclusive(async () => {
+      const accountId = await this.selected();
+      const find = async () =>
+        entriesOf(parseShortcuts(await this.read(accountId))).find((entry) => appIdOf(entry) !== null && (shimOf(entry) === menuEntry || startsPlainly(entry, launcher)));
+      const present = await find();
+      if (present) return { accountId, appId: appIdOf(present)!, name: nameOf(present), added: false };
+      const name = 'EveryLauncher';
+      const added = await this.addEntry(accountId, { name, exe: launcher, startDir: join(launcher, '..'), launchOptions: '', shortcutPath: menuEntry, icon, standalone: true }, async () => {});
+      return { ...added, name, added: true };
+    });
+  }
+
   private async addOnce({ ref, title }: Game): Promise<void> {
-    const { launcher, shims, backups, steamRoot, helper = HELPER, exec = run, timeoutMs = 15_000 } = this.options;
+    const { launcher, shims } = this.options;
     if (!launcher) throw new AppError('unavailable', 'Games can only be added to Steam from the EveryLauncher AppImage.');
     const accountId = await this.selected();
     const shim = shimPath(shims, ref);
@@ -223,7 +240,17 @@ export class SteamService {
     const existing = (await this.shims(accountId)).get(shim);
     if (existing !== undefined) return this.record(accountId, existing, ref);
     await writeShim(shims, launcher, ref, title);
+    await this.addEntry(accountId, { name: title, exe: launcher, startDir: join(launcher, '..'), launchOptions: runOptions(ref), shortcutPath: shim }, (id, appId) => this.record(id, appId, ref));
+  }
 
+  /** Adds a shortcut for a `.desktop` file that exists. `record` is told where it ended up. */
+  private async addEntry(
+    accountId: number,
+    spec: ShortcutSpec & { shortcutPath: string },
+    record: (accountId: number, appId: number) => Promise<void>,
+  ): Promise<{ accountId: number; appId: number }> {
+    const { shims, backups, steamRoot, helper = HELPER, exec = run, timeoutMs = 15_000 } = this.options;
+    const shim = spec.shortcutPath;
     const backupDir = join(backups, String(accountId));
     if (!(await this.running())) {
       const file = this.file(accountId);
@@ -234,14 +261,13 @@ export class SteamService {
         backupDir,
         isSteamRunning: () => this.running(),
         mutate: (current) => {
-          const spec = { name: title, exe: launcher, startDir: join(launcher, '..'), launchOptions: runOptions(ref), shortcutPath: shim };
           const result = mergeShortcuts(current, { add: [spec] }, owner);
           added = result.added[0];
           return result.data;
         },
-        beforeCommit: () => this.record(accountId, added!, ref),
+        beforeCommit: () => record(accountId, added!),
       });
-      return;
+      return { accountId, appId: added! };
     }
 
     // Steam keeps its list in memory while it runs, so ask it to add the shortcut and read back the result.
@@ -250,15 +276,18 @@ export class SteamService {
     const before = new Set<number>();
     for (const id of others) if ((await this.shims(id).catch(() => null))?.has(shim)) before.add(id);
     const result = await exec(helper, [shim], { signal: AbortSignal.timeout(timeoutMs) }).catch(() => null);
-    if (result === null || result.code !== 0) throw new AppError('unavailable', 'Steam could not be asked to add this game.', true);
+    if (result === null || result.code !== 0) throw new AppError('unavailable', 'Steam could not be asked to add it.', true);
     for (const end = Date.now() + timeoutMs; Date.now() < end; await sleep(250)) {
       // Steam may be halfway through writing, so a file that cannot be read yet is tried again.
       const appId = (await this.shims(accountId).catch(() => null))?.get(shim);
-      if (appId !== undefined) return this.record(accountId, appId, ref);
+      if (appId !== undefined) {
+        await record(accountId, appId);
+        return { accountId, appId };
+      }
       for (const id of others) {
         const other = before.has(id) ? undefined : (await this.shims(id).catch(() => null))?.get(shim);
         if (other === undefined) continue;
-        await this.record(id, other, ref);
+        await record(id, other);
         throw new AppError('conflict', 'Steam added it to a different account from the one selected in Settings.');
       }
     }

@@ -40,7 +40,6 @@ export class SteamArtwork {
 
   async apply({ accountId, appId, title, urls }: ArtworkTarget, grids: SteamGridDb | null): Promise<ArtworkResult> {
     const result: ArtworkResult = { saved: 0, kept: 0, keyRejected: false };
-    const dir = join(this.steamRoot, 'userdata', String(accountId), 'config/grid');
     const game = await grids?.findGame(title).catch((error: unknown) => {
       result.keyRejected = error instanceof KeyRejected;
       return null;
@@ -63,9 +62,17 @@ export class SteamArtwork {
       }),
     );
 
+    const { saved, kept } = await this.place(accountId, appId, Object.fromEntries(names.map((name, i) => [name, found[i]])));
+    return { ...result, saved, kept };
+  }
+
+  /** Saves these pictures, except where someone else put one. */
+  async place(accountId: number, appId: number, images: Partial<Record<SteamImage, ImageFile | null>>): Promise<{ saved: number; kept: number }> {
+    const result = { saved: 0, kept: 0 };
+    const dir = join(this.steamRoot, 'userdata', String(accountId), 'config/grid');
     const records = await this.records();
-    for (const [index, name] of names.entries()) {
-      const image = found[index];
+    for (const name of Object.keys(IMAGES) as SteamImage[]) {
+      const image = images[name];
       if (!image) continue;
       const base = `${appId}${IMAGES[name].suffix}`;
       const present = (await readdir(dir).catch(() => [])).filter((file) => new RegExp(`^${base}\\.(png|jpe?g|webp|ico|tga)$`, 'i').test(file));

@@ -188,6 +188,19 @@ export interface AppInfo {
   version: string;
 }
 
+export interface InstallView {
+  /** An older version is installed already. */
+  update: boolean;
+}
+
+export interface InstallResult {
+  /** Whether EveryLauncher itself is in the Steam library. */
+  steam: 'added' | 'present' | 'failed';
+  message?: string;
+  /** What Steam calls it, when that is not our name. */
+  oldName?: string;
+}
+
 export type ErrorCode =
   | 'invalid-request'
   | 'not-found'

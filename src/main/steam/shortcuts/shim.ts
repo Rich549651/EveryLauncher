@@ -17,12 +17,25 @@ export function parseRunArgument(argv: readonly string[]): GameRef | null | unde
   return gameRefSchema.safeParse({ store, id }).data as GameRef | undefined;
 }
 
+/** A `.desktop` file that starts the AppImage. */
+export function desktopEntry(launcher: string, title: string, { options, icon }: { options?: string; icon?: string } = {}): string {
+  if (/["`$\\%\p{Cc}]/u.test(launcher)) throw new AppError('unavailable', 'Move EveryLauncher to a folder with a simpler name first.');
+  const lines = [
+    '[Desktop Entry]',
+    'Type=Application',
+    `Name=${title.replace(/[\p{Cc}\\]/gu, ' ').trim()}`,
+    `Exec="${launcher}"${options ? ` ${options}` : ''}`,
+    `Path=${dirname(launcher)}`,
+    ...(icon ? [`Icon=${icon}`] : []),
+    'Terminal=false',
+    'Categories=Game;',
+  ];
+  return `${lines.join('\n')}\n`;
+}
+
 /** The file Steam reads to create a shortcut. It starts the game through us, so store paths can change later. */
 export async function writeShim(dir: string, launcher: string, ref: GameRef, title: string): Promise<string> {
-  if (/["`$\\%\p{Cc}]/u.test(launcher)) throw new AppError('unavailable', 'Move EveryLauncher to a folder with a simpler name first.');
-  const name = title.replace(/[\p{Cc}\\]/gu, ' ').trim();
   const path = shimPath(dir, ref);
-  const lines = ['[Desktop Entry]', 'Type=Application', `Name=${name}`, `Exec="${launcher}" ${runOptions(ref)}`, `Path=${dirname(launcher)}`, 'Terminal=false', 'Categories=Game;'];
-  await atomicWrite(path, `${lines.join('\n')}\n`, 0o755);
+  await atomicWrite(path, desktopEntry(launcher, title, { options: runOptions(ref) }), 0o755);
   return path;
 }

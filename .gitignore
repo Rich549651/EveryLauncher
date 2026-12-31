@@ -7,6 +7,8 @@ node_modules/
 out/
 dist/
 test-results/
+# Kept on the development computer only
+tests/
 playwright-report/
 
 # Secrets and local auth caches

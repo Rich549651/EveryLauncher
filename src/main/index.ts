@@ -1,7 +1,11 @@
 import { app, nativeImage, protocol, type BrowserWindow } from 'electron';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { GameRef, JobKind, SaveChoice, SaveQuestion, StoreId, StoreState } from '../shared/domain';
+import type { GameRef, InstallResult, JobKind, SaveChoice, SaveQuestion, StoreId, StoreState } from '../shared/domain';
 import { JOBS_CHANGED } from '../shared/ipc';
+import { iconFile, steamPictures } from './assets';
 import { Covers } from './artwork/covers';
 import { Details, forPage } from './artwork/details';
 import { downloadImage, onDomain, type ArtworkUrls, type ImageFile } from './artwork/images';
@@ -9,9 +13,10 @@ import { STEAM_SEARCH } from './artwork/steam-store';
 import { SteamGridDb } from './artwork/steamgriddb';
 import { ConfigStore } from './config/store';
 import { AppError } from './errors';
+import { installApp, installView, writeMenuEntry } from './install';
 import { registerIpc, type Handlers } from './ipc/register';
 import { resolvePaths } from './paths';
-import { avoidDoubleTyping } from './runtime/env';
+import { avoidDoubleTyping, childEnv } from './runtime/env';
 import { GameMode } from './runtime/game-mode';
 import { JobManager } from './runtime/jobs';
 import { Proton } from './runtime/proton';
@@ -105,10 +110,12 @@ function createStores(): StoreAdapter[] {
   ];
 }
 
+/** The AppImage we were started from. Undefined when running from source. */
+const launcher = process.env['APPIMAGE'] ?? (app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_APPIMAGE']);
+
 function createHandlers(stores: StoreRegistry): Handlers {
   const config = new ConfigStore(paths.config);
   const storage = new Storage(paths.games);
-  const launcher = process.env['APPIMAGE'] ?? (app.isPackaged ? undefined : process.env['EVERYLAUNCHER_TEST_APPIMAGE']);
   // Only the unpacked copy (see packaging/launch.sh) is still there after a restart.
   const unpacked = app.isPackaged && process.execPath.startsWith(join(paths.data, 'app/'));
   const program = unpacked ? { exe: process.execPath, script: join(app.getAppPath(), 'out/main/cleanup.js') } : undefined;
@@ -191,6 +198,17 @@ function createHandlers(stores: StoreRegistry): Handlers {
   };
 
   const installedGames = async () => (await stores.library(false)).filter((game) => game.installed && !stores.get(game.ref.store).demo);
+
+  /** EveryLauncher's own place in the Steam library. A problem with Steam does not undo the installation. */
+  const addSelf = async (target: string): Promise<InstallResult> => {
+    try {
+      const { accountId, appId, name, added } = await steam.addLauncher(target, paths.app.menuEntry, paths.app.icon);
+      await artwork.place(accountId, appId, await steamPictures()).catch(() => {}); // only pictures
+      return { steam: added ? 'added' : 'present', ...(name !== 'EveryLauncher' && { oldName: name }) };
+    } catch (error) {
+      return { steam: 'failed', message: error instanceof AppError ? error.message : 'Something went wrong.' };
+    }
+  };
 
   return {
     'stores:list': () => stores.list(),
@@ -297,6 +315,27 @@ function createHandlers(stores: StoreRegistry): Handlers {
     'settings:get': () => config.settings(),
     'settings:setArtworkKey': (key) => config.setArtworkKey(key),
     'app:info': async () => ({ version: app.getVersion() }),
+    'app:install': async () => {
+      if (!launcher) throw new AppError('unavailable', 'Only the EveryLauncher AppImage can be installed.');
+      await installApp(launcher, await readFile(iconFile), paths.app);
+      return addSelf(paths.app.target);
+    },
+    'app:openInstalled': async () => {
+      // Not `app.relaunch`: that passes on this AppImage's own environment, such as its library folders.
+      app.releaseSingleInstanceLock();
+      const started = spawn(paths.app.target, [], { detached: true, stdio: 'ignore', env: childEnv(process.env) });
+      await once(started, 'spawn').catch(() => {
+        app.requestSingleInstanceLock();
+        throw new AppError('unavailable', 'It could not be opened. Start EveryLauncher from Steam or the application menu.');
+      });
+      started.unref();
+      app.quit();
+    },
+    'app:addToSteam': async () => {
+      if (!launcher || (await installView(launcher, paths.app))) throw new AppError('unavailable', 'Install EveryLauncher first: start the AppImage you downloaded and choose Install.');
+      await writeMenuEntry(await readFile(iconFile), paths.app);
+      return addSelf(paths.app.target);
+    },
     'app:answer': async (choice) => answer?.(choice),
     'app:quit': async () => app.quit(),
     'app:restartDevice': async () => {
@@ -394,5 +433,8 @@ if (requested !== null) {
     window?.focus();
   });
   void gameMode.endOverride();
-  void app.whenReady().then(() => openWindow(new StoreRegistry(createStores())));
+  void app.whenReady().then(async () => {
+    const install = await installView(launcher, paths.app);
+    openWindow(new StoreRegistry(createStores()), install ? { install } : undefined);
+  });
 }

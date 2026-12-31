@@ -41,6 +41,13 @@
     await app.removed(request);
     await check();
   }
+  async function addSelf() {
+    const result = await app.attempt(api.app.addToSteam());
+    if (!result) return;
+    if (result.steam === 'failed') app.notify(result.message ?? 'Something went wrong.');
+    else if (result.oldName) app.notify(`Artwork added. To rename “${result.oldName}”, open its Properties in Steam.`);
+    else app.notify(result.steam === 'added' ? 'EveryLauncher is in your Steam library' : 'Artwork added. It can take until Steam restarts to appear.');
+  }
   async function saveKey(value: string) {
     const next = await app.attempt(api.settings.setArtworkKey(value));
     if (!next) return;
@@ -105,7 +112,11 @@
 
   <section class="panel stack">
     <h2>EveryLauncher {info?.version ?? ''}</h2>
-    <div><Button onclick={onexit}>Exit EveryLauncher</Button></div>
+    <p class="muted">Adds EveryLauncher to your Steam library, with artwork. If it is there already, it only gets the artwork.</p>
+    <div class="row">
+      <Button onclick={addSelf}>Add EveryLauncher to Steam</Button>
+      <Button onclick={onexit}>Exit EveryLauncher</Button>
+    </div>
   </section>
 </div>
 {/if}

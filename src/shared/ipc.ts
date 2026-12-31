@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type {
-  AddOn, AppInfo, ArtworkResult, AuthStep, Game, GameDetails, InstallInfo, Job, RemovedShortcuts, Result, SaveBackup, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
+  AddOn, AppInfo, ArtworkResult, AuthStep, Game, GameDetails, InstallInfo, InstallResult, Job, RemovedShortcuts, Result, SaveBackup, Settings, ShortcutPreview, SteamAccounts, StorageLocation, StoreInfo,
   StoreStatus,
 } from './domain';
 import { STORE_IDS } from './domain';
@@ -63,6 +63,11 @@ export const requests = {
   'settings:get': none,
   'settings:setArtworkKey': z.string().trim().max(256),
   'app:info': none,
+  /** Copies the AppImage to its place and adds it to Steam. */
+  'app:install': none,
+  'app:openInstalled': none,
+  /** Adds EveryLauncher itself to Steam, or gives the shortcut it has our pictures. */
+  'app:addToSteam': none,
   /** Answers the question shown when a game was started from Steam. */
   'app:answer': z.enum(['device', 'cloud', 'skip', 'retry']),
   'app:quit': none,
@@ -113,6 +118,9 @@ export interface Responses {
   'settings:get': Settings;
   'settings:setArtworkKey': Settings;
   'app:info': AppInfo;
+  'app:install': InstallResult;
+  'app:openInstalled': void;
+  'app:addToSteam': InstallResult;
   'app:answer': void;
   'app:quit': void;
   'app:restartDevice': void;
@@ -172,5 +180,13 @@ export interface EveryLauncherApi {
   };
   /** The artwork key is write-only: the renderer only learns whether one is set. */
   settings: { get: Call<'settings:get'>; setArtworkKey: Call<'settings:setArtworkKey'> };
-  app: { info: Call<'app:info'>; answer: Call<'app:answer'>; quit: Call<'app:quit'>; restartDevice: Call<'app:restartDevice'> };
+  app: {
+    info: Call<'app:info'>;
+    install: Call<'app:install'>;
+    openInstalled: Call<'app:openInstalled'>;
+    addToSteam: Call<'app:addToSteam'>;
+    answer: Call<'app:answer'>;
+    quit: Call<'app:quit'>;
+    restartDevice: Call<'app:restartDevice'>;
+  };
 }
