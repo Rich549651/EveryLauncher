@@ -62,7 +62,7 @@
         <div>
           <h2>{store.name}</h2>
           <p class="muted">
-            {job?.kind === 'open' ? 'Open. Move the mouse with the right trackpad or stick, click with R2, and press X for the keyboard' : job ? (job.stage ?? 'Working') : STATE[store.status.state]}{store.status.message ? `. ${store.status.message}` : ''}
+            {job?.kind === 'open' ? 'Open. Move the mouse with the right trackpad or stick, click with the right trigger, and press X for the keyboard' : job ? (job.stage ?? 'Working') : STATE[store.status.state]}{store.status.message ? `. ${store.status.message}` : ''}
             {#if store.demo}· Demo data{/if}
           </p>
         </div>

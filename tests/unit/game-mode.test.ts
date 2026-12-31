@@ -1,9 +1,13 @@
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { expect, it, vi } from 'vitest';
 import { holdsX, onDeckX } from '../../src/main/runtime/deck-buttons';
 import { GameMode } from '../../src/main/runtime/game-mode';
+import { steamMovesPad, type startPadMouse } from '../../src/main/runtime/pad-mouse';
+import { steamWindow, type watchSteamInput } from '../../src/main/runtime/steam-input';
 import type { Runner } from '../../src/main/runtime/spawn';
 
 const make = (env: NodeJS.ProcessEnv, fail = false) => {
@@ -19,7 +23,14 @@ const make = (env: NodeJS.ProcessEnv, fail = false) => {
     watcher.pressed = pressed;
     return () => void watcher.stopped++;
   };
-  return { calls, now, press: () => watcher.pressed?.(), watcher, mode: new GameMode(run, env, now as never, undefined, watch) };
+  const pads: boolean[] = [];
+  const pad: typeof startPadMouse = async (pressed) => ({ stop: await watch(pressed), pause: (paused) => void pads.push(paused) });
+  const steam: { changed: (steam: boolean) => void } = { changed: () => {} };
+  const watchSteam: typeof watchSteamInput = async (changed) => {
+    steam.changed = changed;
+    return () => {};
+  };
+  return { calls, now, pads, steam, press: () => watcher.pressed?.(), watcher, mode: new GameMode(run, env, now as never, undefined, watch, pad, 0, watchSteam) };
 };
 const layout = (app: string) => `steam -ifrunning steam://forceinputappid/${app}`;
 
@@ -104,7 +115,101 @@ it('opens the keyboard with X while the mouse layout is on', async () => {
   expect(calls.slice(2)).toEqual([link, `${link}&AppID=3000000001`]);
   expect(watcher.stopped).toBe(0);
   await mode.useGamepad();
-  expect(watcher.stopped).toBe(1);
+  expect(watcher.stopped).toBe(2); // the Deck's own buttons, and other controllers
+  await mode.useMouse();
+  await mode.useGamepad();
+  expect(watcher.stopped).toBe(4);
+  // Off and on again before the first time was ready: everything runs once.
+  let running = 0;
+  const count: typeof onDeckX = async () => {
+    running++;
+    return () => void running--;
+  };
+  const quick = new GameMode(async () => ({ code: 0, stdout: '' }), { XDG_CURRENT_DESKTOP: 'gamescope' }, vi.fn() as never, undefined, count, async (pressed) => ({ stop: await count(pressed), pause: () => {} }), 30, async () => () => {});
+  const first = quick.useMouse();
+  await new Promise((done) => setTimeout(done, 5));
+  await quick.useGamepad();
+  await Promise.all([first, quick.useMouse()]);
+  expect(running).toBe(2);
+  await quick.useGamepad();
+  expect(running).toBe(0);
+});
+
+it('hands the controls to Steam while its keyboard is open', async () => {
+  const { calls, mode, steam, pads, press } = make({ XDG_CURRENT_DESKTOP: 'gamescope', SteamAppId: '3000000001' });
+  const settled = () => new Promise((done) => setTimeout(done, 10));
+  await mode.useMouse();
+  steam.changed(true);
+  await settled();
+  press(); // deletes a letter, so it must not ask for the keyboard again
+  await mode.useMouse(); // another window of the same client
+  await settled();
+  steam.changed(false);
+  await settled();
+  expect(calls).toEqual([layout('413080'), layout('769'), layout('769'), layout('413080')]);
+  expect(pads).toEqual([true, false]);
+  // Quickly there and back: only the last one counts.
+  steam.changed(true);
+  steam.changed(false);
+  await settled();
+  expect(calls.at(-1)).toBe(layout('413080'));
+  await mode.useGamepad();
+  const before = calls.length;
+  steam.changed(true);
+  await settled();
+  expect(calls).toHaveLength(before);
+  expect(calls.at(-1)).toBe(layout('0'));
+
+  expect(steamWindow('GAMESCOPE_FOCUSABLE_WINDOWS(CARDINAL) = 58720273, 3000000001, 11183, 31457333, 769, 2176\n')).toBe('31457333');
+  expect(steamWindow('GAMESCOPE_FOCUSABLE_WINDOWS(CARDINAL) = 769, 5, 6\n')).toBeUndefined();
+  expect(steamWindow('GAMESCOPE_FOCUSABLE_WINDOWS:  not found.\n')).toBeUndefined();
+});
+
+it('leaves an Xbox controller to Steam only when it has a mouse layout there', () => {
+  const forced = (app: string) => `[x] OnFocusWindowChanged URL Forcing to window type: k_EWindowTypeGame, ${app}\n`;
+  const loaded = (app: string, controller: number, file: string) => `[x] Loaded Config for Local Selection Path for App ID ${app}, Controller ${controller}: ${file}\n`;
+  const deck = loaded('413080', 15, 'controller_base/desktop_neptune.vdf');
+  const usual = forced('413080') + deck + loaded('413080', 0, 'controller_base/empty.vdf');
+  const chosen = forced('413080') + deck + loaded('413080', 0, 'controller_base/desktop_xboxone.vdf');
+  expect([usual, chosen, chosen + usual, usual + loaded('5', 0, 'a/pad.vdf'), ''].map((log) => steamMovesPad(log, '413080'))).toEqual([false, true, false, false, false]);
+});
+
+it('turns the sticks and triggers of an Xbox controller into a mouse', async () => {
+  // Without a controller: only what it makes of the signals, as recorded from a real one.
+  const test = `
+import json, runpy, sys
+Pad = runpy.run_path(sys.argv[1])['Pad']
+def total(pad, seconds=1.0):
+    sums = {}
+    for _ in range(int(seconds / 0.008)):
+        for _, code, value in pad.move(0.008): sums[code] = sums.get(code, 0) + value
+    return sums
+stick = lambda value=32768: (value, 0, 65535)
+make = lambda: Pad({0: stick(), 1: stick(), 2: stick(31801), 5: stick(32819), 9: (0, 0, 1023), 10: (0, 0, 1023)})
+out, pad = {}, make()
+out['rest'] = [pad.moving(), total(pad)]
+pad.handle(3, 2, 65535); out['right'] = [pad.moving(), total(pad)]
+pad.handle(3, 2, 39000); out['small'] = total(pad)
+pad = make(); pad.handle(3, 1, 65535); out['scroll'] = total(pad)
+pad = make(); out['click'] = [pad.handle(3, 9, v)[0] for v in (300, 600, 1023, 300, 100)]
+out['menu'] = pad.handle(3, 10, 1023)[0]
+out['x'] = [pad.handle(1, 307, 1)[1], pad.handle(1, 307, 0)[1], pad.handle(1, 304, 1)[1]]
+cable = Pad({0: (0, -32768, 32767), 1: (0, -32768, 32767), 2: (0, 0, 255), 3: (0, -32768, 32767), 4: (0, -32768, 32767), 5: (0, 0, 255)})
+out['cable'] = [cable.moving(), cable.handle(3, 5, 255)[0]]; cable.handle(3, 4, -32768); out['up'] = total(cable)
+print(json.dumps(out))`;
+  const { stdout } = await promisify(execFile)('python3', ['-I', '-c', test, resolve('src/main/runtime/pad-mouse.py')]);
+  const out = JSON.parse(stdout) as Record<string, never>;
+  expect(out['rest']).toEqual([false, {}]);
+  const near = (value: number) => expect.closeTo(value, -1) as number;
+  expect(out['right']).toEqual([true, { 0: near(1300), 1: expect.closeTo(0, -1) as number }]); // a real stick rests slightly off centre
+  expect(out['small']!['0']).toBeGreaterThan(0);
+  expect(out['small']!['0']).toBeLessThan(40);
+  expect(out['scroll']).toEqual({ 8: expect.closeTo(-14, -0.5) as number });
+  expect(out['click']).toEqual([[], [[1, 272, 1]], [], [], [[1, 272, 0]]]);
+  expect(out['menu']).toEqual([[1, 273, 1]]);
+  expect(out['x']).toEqual([true, false, false]);
+  expect(out['cable']).toEqual([false, [[1, 272, 1]]]);
+  expect(out['up']).toEqual({ 1: near(-1300) });
 });
 
 it('reads X from the interface of the Deck that has every button', async () => {
